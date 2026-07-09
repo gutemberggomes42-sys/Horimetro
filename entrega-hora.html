@@ -2551,11 +2551,7 @@
                     
                     this.state.fronts.forEach(front => {
                         if (!this.state.data.periods[slot.period].fronts[front]) {
-                            this.state.data.periods[slot.period].fronts[front] = {
-                                hour1: { density: 0, trips: 0, delivery: 0 },
-                                hour2: { density: 0, trips: 0, delivery: 0 },
-                                total: { density: 0, trips: 0, delivery: 0, efficiency: 0 }
-                            };
+                            this.state.data.periods[slot.period].fronts[front] = this.createEmptyFrontPeriodData();
                         }
                     });
                 });
@@ -2869,6 +2865,33 @@
                 return `ggomes-log-data-v83-sync${this.storageSuffix}`;
             }
 
+            createEmptyFrontPeriodData() {
+                return {
+                    hour1: { density: 0, trips: 0, delivery: 0 },
+                    hour2: { density: 0, trips: 0, delivery: 0 },
+                    total: { density: 0, trips: 0, delivery: 0, efficiency: 0 }
+                };
+            }
+
+            ensurePeriodFrontData(period = this.state.activePeriod, front = '') {
+                if (!period || !front) return null;
+                if (!this.state.data.periods[period]) {
+                    this.state.data.periods[period] = { fronts: {} };
+                }
+                if (!this.state.data.periods[period].fronts) {
+                    this.state.data.periods[period].fronts = {};
+                }
+                if (!this.state.data.periods[period].fronts[front]) {
+                    this.state.data.periods[period].fronts[front] = this.createEmptyFrontPeriodData();
+                }
+
+                const frontData = this.state.data.periods[period].fronts[front];
+                if (!frontData.hour1) frontData.hour1 = { density: 0, trips: 0, delivery: 0 };
+                if (!frontData.hour2) frontData.hour2 = { density: 0, trips: 0, delivery: 0 };
+                if (!frontData.total) frontData.total = { density: 0, trips: 0, delivery: 0, efficiency: 0 };
+                return frontData;
+            }
+
             readStoredJson(primaryKey, fallbackKey = null) {
                 try {
                     const raw = localStorage.getItem(primaryKey);
@@ -2979,6 +3002,9 @@
                 }
                 if (lower.includes('failed to fetch') || lower.includes('network') || lower.includes('load failed')) {
                     return 'Sem comunicação com o banco de dados.';
+                }
+                if (lower.includes('keepalive')) {
+                    return 'Dados grandes demais para salvar ao sair da página. Eles serão sincronizados com a página aberta.';
                 }
                 if (lower.includes('relation') && lower.includes('does not exist')) {
                     return 'Tabela entrega_hora_data não encontrada no banco.';
@@ -3098,8 +3124,10 @@
                 };
             }
 
-            collectLocalDateEntries() {
+            collectLocalDateEntries(options = {}) {
                 const entries = {};
+                const maxDates = Number.isFinite(Number(options.maxDates)) ? Number(options.maxDates) : 14;
+                const includeDate = options.includeDate || this.state.currentDate;
                 const scanPrefix = (prefix) => {
                     for (let i = 0; i < localStorage.length; i++) {
                         const key = localStorage.key(i);
@@ -3116,11 +3144,28 @@
                     scanPrefix(this.getLegacyDateStoragePrefix());
                 }
 
-                return entries;
+                const selectedEntries = {};
+                if (includeDate && entries[includeDate]) {
+                    selectedEntries[includeDate] = entries[includeDate];
+                }
+
+                Object.keys(entries)
+                    .filter(date => date !== includeDate)
+                    .sort()
+                    .reverse()
+                    .slice(0, Math.max(0, maxDates - Object.keys(selectedEntries).length))
+                    .forEach(date => {
+                        selectedEntries[date] = entries[date];
+                    });
+
+                return selectedEntries;
             }
 
-            buildSharedSnapshot(timestamp = new Date().toISOString()) {
-                const dateEntries = this.collectLocalDateEntries();
+            buildSharedSnapshot(timestamp = new Date().toISOString(), options = {}) {
+                const dateEntries = this.collectLocalDateEntries({
+                    includeDate: this.state.currentDate,
+                    maxDates: options.maxDates || 14
+                });
                 dateEntries[this.state.currentDate] = this.buildDateData(this.state.currentDate, timestamp);
 
                 return {
@@ -3192,6 +3237,13 @@
             }
 
             async postRemoteSnapshot(payload, options = {}) {
+                const body = JSON.stringify([payload]);
+                if (options.useKeepalive === true && body.length > 60000) {
+                    const error = new Error('Payload grande demais para sincronização keepalive.');
+                    error.status = 'keepalive-size';
+                    throw error;
+                }
+
                 const response = await fetch(`${this.supabaseUrl}/rest/v1/${this.remoteTable}?on_conflict=plant_id`, {
                     method: 'POST',
                     headers: {
@@ -3200,7 +3252,7 @@
                         'Authorization': `Bearer ${this.supabaseKey}`,
                         'Prefer': 'resolution=merge-duplicates,return=minimal'
                     },
-                    body: JSON.stringify([payload]),
+                    body,
                     keepalive: options.useKeepalive === true
                 });
 
@@ -3217,12 +3269,13 @@
                 if (!this.canAttemptRemote({ force: options.force === true })) return false;
 
                 const timestamp = new Date().toISOString();
-                const snapshot = this.buildSharedSnapshot(timestamp);
-                const payload = {
+                const buildPayload = (maxDates = 14) => ({
                     plant_id: this.plantId,
-                    data: snapshot,
+                    data: this.buildSharedSnapshot(timestamp, { maxDates }),
                     updated_at: timestamp
-                };
+                });
+
+                let payload = buildPayload(options.maxDates || 14);
 
                 try {
                     if (typeof fetch === 'function') {
@@ -3233,7 +3286,16 @@
                             return true;
                         }
 
-                        await this.postRemoteSnapshot(payload);
+                        try {
+                            await this.postRemoteSnapshot(payload);
+                        } catch (error) {
+                            if (options.maxDates !== 1) {
+                                payload = buildPayload(1);
+                                await this.postRemoteSnapshot(payload);
+                            } else {
+                                throw error;
+                            }
+                        }
                     } else {
                         const { error } = await this.supabaseClient
                             .from(this.remoteTable)
@@ -5054,7 +5116,7 @@
 
                 let updated = 0;
                 this.state.fronts.forEach(front => {
-                    const frontData = this.state.data.periods[this.state.activePeriod].fronts[front];
+                    const frontData = this.ensurePeriodFrontData(this.state.activePeriod, front);
                     if (frontData) {
                         frontData[hour].density = density;
                         frontData[hour].trips = trips;
@@ -5145,7 +5207,7 @@
                 }
 
                 this.state.fronts.forEach(front => {
-                    const frontData = this.state.data.periods[this.state.activePeriod].fronts[front];
+                    const frontData = this.ensurePeriodFrontData(this.state.activePeriod, front);
                     if (frontData) {
                         frontData.hour1 = { density: 0, trips: 0, delivery: 0 };
                         frontData.hour2 = { density: 0, trips: 0, delivery: 0 };
@@ -5201,7 +5263,7 @@
                     const { front, hour, field } = input.dataset;
                     if (!front || !hour || !field) return;
 
-                    const frontData = currentPeriod.fronts[front];
+                    const frontData = this.ensurePeriodFrontData(this.state.activePeriod, front);
                     if (!frontData || !frontData[hour]) return;
 
                     const numValue = parseFloat(input.value) || 0;
@@ -5230,8 +5292,8 @@
             }
 
             handleInputChange(front, hour, field, value) {
-                const frontData = this.state.data.periods[this.state.activePeriod].fronts[front];
-                if (!frontData) return;
+                const frontData = this.ensurePeriodFrontData(this.state.activePeriod, front);
+                if (!frontData || !frontData[hour]) return;
 
                 const numValue = parseFloat(value) || 0;
                 frontData[hour][field] = numValue;
@@ -5258,11 +5320,12 @@
                 this.updateInputValidation(front, hour);
 
                 console.log(`📝 Dados atualizados: F${front} ${hour} ${field} = ${numValue}`);
+                this.saveData({ showToast: false });
             }
 
             updateInputValidation(front, hour) {
-                const frontData = this.state.data.periods[this.state.activePeriod].fronts[front];
-                if (!frontData) return;
+                const frontData = this.ensurePeriodFrontData(this.state.activePeriod, front);
+                if (!frontData || !frontData[hour]) return;
 
                 const hasData = frontData[hour].density > 0 && frontData[hour].trips > 0;
                 const hasPartialData = frontData[hour].density > 0 || frontData[hour].trips > 0;
@@ -5282,7 +5345,7 @@
 
             recalculatePeriodTotals() {
                 this.state.fronts.forEach(front => {
-                    const frontData = this.state.data.periods[this.state.activePeriod].fronts[front];
+                    const frontData = this.ensurePeriodFrontData(this.state.activePeriod, front);
                     if (frontData) {
                         // Calculate totals
                         frontData.total.density = (frontData.hour1.density + frontData.hour2.density) / 2;
