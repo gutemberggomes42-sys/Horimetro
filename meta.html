@@ -17,7 +17,7 @@
     
     <!-- Chart.js para gráficos -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="./firebase-db.js?v=20261201-1"></script>
     
     <script>
     tailwind.config = {
@@ -3477,8 +3477,8 @@ const DB = {
 
 const MetaRemoteSync = {
     tableName: 'meta_data',
-    supabaseUrl: 'https://rrxkmlcxrextfxfrayfp.supabase.co',
-    supabaseKey: 'sb_publishable_CyAbN__kFsKDcDo0eYSlBg_oSEoKrtd',
+    supabaseUrl: 'https://academia-a7a24-default-rtdb.firebaseio.com',
+    supabaseKey: 'firebase-rtdb-academia-a7a24',
     client: null,
     plantId: MetaPlantContext.plantId,
     applyingRemote: false,
@@ -3499,6 +3499,10 @@ const MetaRemoteSync = {
 
     getClient: function() {
         if (this.client) return this.client;
+        if (window.HorimetroFirebase && typeof window.HorimetroFirebase.createClient === 'function') {
+            this.client = window.HorimetroFirebase.createClient();
+            return this.client;
+        }
         if (!window.supabase || !window.supabase.createClient) return null;
         this.client = window.supabase.createClient(this.supabaseUrl, this.supabaseKey);
         return this.client;
@@ -8142,6 +8146,6 @@ document.addEventListener('DOMContentLoaded', function() {
 // Expor App globalmente para chamadas de eventos
 window.App = App;
 </script>
-<script src="./audit-logger.js?v=20260428-1" data-audit-module="meta"></script>
+<script src="./audit-logger.js?v=20261201-1" data-audit-module="meta"></script>
 </body>
 </html>

@@ -555,7 +555,8 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
             pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
         }
     </script>
-    <script src="./backup-manager.js?v=20260611-1"></script>
+    <script src="./firebase-db.js?v=20261201-1"></script>
+    <script src="./backup-manager.js?v=20261201-1"></script>
 
 <script type="text/babel" data-presets="env,react">
 
@@ -605,9 +606,9 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
         }
 
         // --- Supabase Configuration ---
-        const supabaseUrl = 'https://rrxkmlcxrextfxfrayfp.supabase.co';
-        const supabaseKey = 'sb_publishable_CyAbN__kFsKDcDo0eYSlBg_oSEoKrtd';
-        const supabaseClient = window.supabase.createClient(supabaseUrl, supabaseKey);
+        const supabaseUrl = 'https://academia-a7a24-default-rtdb.firebaseio.com';
+        const supabaseKey = 'firebase-rtdb-academia-a7a24';
+        const supabaseClient = window.HorimetroFirebase ? window.HorimetroFirebase.createClient() : window.supabase.createClient(supabaseUrl, supabaseKey);
 
         const LEGACY_SHIFT_SETTINGS = {
             shiftA: { start: '07:00', end: '17:20' },
@@ -686,7 +687,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
                     <h2 className="text-xl font-bold mb-4 text-orange-600">Configuração do Banco de Dados Necessária</h2>
                     <p className="mb-4 text-gray-700">Para conectar o sistema ao Supabase, você precisa criar a tabela no seu banco de dados.</p>
                     <ol className="list-decimal list-inside mb-4 space-y-2 text-sm text-gray-700">
-                        <li>Acesse o painel do seu projeto Supabase em <a href="https://rrxkmlcxrextfxfrayfp.supabase.co" target="_blank" className="text-blue-600 underline">rrxkmlcxrextfxfrayfp.supabase.co</a></li>
+                        <li>Acesse o painel do seu projeto Firebase em <a href="https://console.firebase.google.com/project/academia-a7a24/database/academia-a7a24-default-rtdb/data" target="_blank" className="text-blue-600 underline">Firebase Console (academia-a7a24)</a></li>
                         <li>Vá para o <strong>SQL Editor</strong> (ícone de terminal na barra lateral esquerda).</li>
                         <li>Clique em <strong>New Query</strong>.</li>
                         <li>Cole o código SQL abaixo e clique em <strong>Run</strong>.</li>
@@ -11793,7 +11794,7 @@ create policy "Public Access" on ${ZEUS_FARMS_TABLE} for all using (true) with c
                                             <div>
                                                 <h3 className="text-lg font-bold text-gray-800 mb-2">Status da Conexão</h3>
                                                 <p className="text-sm text-gray-500">
-                                                    Projeto: <span className="font-mono bg-gray-100 px-1 rounded">rrxkmlcxrextfxfrayfp</span>
+                                                    Projeto Firebase: <span className="font-mono bg-gray-100 px-1 rounded">academia-a7a24</span> (Realtime Database)
                                                 </p>
                                             </div>
                                             <div className="flex items-center space-x-3 bg-gray-50 px-4 py-2 rounded-lg">
@@ -12942,10 +12943,26 @@ on conflict (id) do nothing;`)}
         const translateError = (input) => {
             const msg = typeof input === 'string' ? input : String(input?.message || input?.error_description || input || '');
             const status = typeof input === 'object' && input ? (input.status || input.statusCode || '') : '';
+            const code = typeof input === 'object' && input ? String(input.code || '') : '';
             if (!msg) return 'Erro desconhecido';
             const m = msg.toLowerCase();
+            if (code === 'OPERATION_NOT_ALLOWED' || m.includes('operation_not_allowed')) {
+                return 'Login por E-mail/Senha não está ativado no Firebase Authentication. Ative em Authentication > Sign-in method no Console do Firebase.';
+            }
+            if (code === 'PERMISSION_DENIED' || m.includes('permission denied') || m.includes('permission_denied')) {
+                return 'Permissão negada no Firebase Realtime Database. Verifique as regras de segurança do banco.';
+            }
+            if (code === 'INVALID_LOGIN_CREDENTIALS' || code === 'INVALID_PASSWORD' || m.includes('invalid_login_credentials') || m.includes('invalid_password')) {
+                return 'Email ou senha incorretos.';
+            }
+            if (code === 'EMAIL_NOT_FOUND' || m.includes('email_not_found')) return 'Usuário não encontrado.';
+            if (code === 'INVALID_EMAIL' || m.includes('invalid_email')) return 'Email inválido.';
+            if (code === 'WEAK_PASSWORD' || m.includes('weak_password')) return 'A senha deve ter pelo menos 6 caracteres.';
+            if (code === 'EMAIL_EXISTS' || m.includes('email_exists')) return 'Este email já está cadastrado.';
+            if (code === 'TOO_MANY_ATTEMPTS_TRY_LATER' || m.includes('too_many_attempts')) return 'Muitas tentativas. Aguarde alguns minutos e tente novamente.';
+            if (code === 'USER_DISABLED' || m.includes('user_disabled')) return 'Esta conta foi desativada pelo administrador.';
             if (status === 402 || status === '402' || m.includes('payment required') || m.includes('402')) {
-                return 'Servidor Supabase bloqueado por cobrança, limite ou projeto pausado. Regularize o projeto no painel do Supabase para liberar o login.';
+                return 'Servidor bloqueado por cobrança ou limite. Verifique o projeto no painel do Firebase.';
             }
             if (m.includes('invalid login credentials')) return 'Email ou senha incorretos.';
             if (m.includes('user not found')) return 'Usuário não encontrado.';
@@ -12961,8 +12978,8 @@ on conflict (id) do nothing;`)}
             return msg;
         };
 
-        // Temporário: libera o sistema enquanto a autenticação do Supabase estiver bloqueada.
-        const AUTH_BYPASS_ENABLED = true;
+        // Autenticação ativa via Firebase Authentication (E-mail e Senha)
+        const AUTH_BYPASS_ENABLED = false;
         const AUTH_BYPASS_SESSION = {
             access_token: 'temporary-auth-bypass',
             user: {
@@ -12980,6 +12997,7 @@ on conflict (id) do nothing;`)}
             const [isLogin, setIsLogin] = useState(true);
             const [loading, setLoading] = useState(false);
             const [error, setError] = useState(null);
+            const [infoMessage, setInfoMessage] = useState(null);
             
             // Form Data
             const [email, setEmail] = useState('');
@@ -12988,10 +13006,31 @@ on conflict (id) do nothing;`)}
             const [lastName, setLastName] = useState('');
             const [selectedPlant, setSelectedPlant] = useState('cambui');
 
+            const handleResetPassword = async () => {
+                setError(null);
+                setInfoMessage(null);
+                const targetEmail = String(email || '').trim();
+                if (!targetEmail) {
+                    setError('Digite seu e-mail no campo acima para receber o link de redefinição de senha.');
+                    return;
+                }
+                setLoading(true);
+                try {
+                    const { error } = await supabaseClient.auth.resetPasswordForEmail(targetEmail);
+                    if (error) throw error;
+                    setInfoMessage('Link de redefinição de senha enviado para o seu e-mail.');
+                } catch (err) {
+                    setError(translateError(err));
+                } finally {
+                    setLoading(false);
+                }
+            };
+
             const handleAuth = async (e) => {
                 e.preventDefault();
                 setLoading(true);
                 setError(null);
+                setInfoMessage(null);
                 
                 try {
                     if (isLogin) {
@@ -13041,14 +13080,16 @@ on conflict (id) do nothing;`)}
                         <div className="p-8">
                             <div className="flex justify-center mb-6 border-b">
                                 <button 
+                                    type="button"
                                     className={`pb-2 px-4 font-bold ${isLogin ? 'text-green-600 border-b-2 border-green-600' : 'text-gray-400'}`}
-                                    onClick={() => setIsLogin(true)}
+                                    onClick={() => { setIsLogin(true); setError(null); setInfoMessage(null); }}
                                 >
                                     Entrar
                                 </button>
                                 <button 
+                                    type="button"
                                     className={`pb-2 px-4 font-bold ${!isLogin ? 'text-green-600 border-b-2 border-green-600' : 'text-gray-400'}`}
-                                    onClick={() => setIsLogin(false)}
+                                    onClick={() => { setIsLogin(false); setError(null); setInfoMessage(null); }}
                                 >
                                     Cadastro
                                 </button>
@@ -13057,6 +13098,12 @@ on conflict (id) do nothing;`)}
                             {error && (
                                 <div className="bg-red-100 border-l-4 border-red-500 text-red-700 p-4 mb-6 text-sm">
                                     {error}
+                                </div>
+                            )}
+
+                            {infoMessage && (
+                                <div className="bg-green-100 border-l-4 border-green-500 text-green-800 p-4 mb-6 text-sm">
+                                    {infoMessage}
                                 </div>
                             )}
 
@@ -13129,6 +13176,18 @@ on conflict (id) do nothing;`)}
                                 >
                                     {loading ? 'Processando...' : (isLogin ? 'Acessar Sistema' : 'Criar Conta')}
                                 </button>
+                                {isLogin && (
+                                    <div className="text-center pt-1">
+                                        <button
+                                            type="button"
+                                            disabled={loading}
+                                            onClick={handleResetPassword}
+                                            className="text-xs text-gray-500 hover:text-green-700 underline disabled:opacity-50"
+                                        >
+                                            Esqueci minha senha
+                                        </button>
+                                    </div>
+                                )}
                             </form>
                         </div>
                     </div>
@@ -31648,8 +31707,9 @@ create policy "Public Access" on soil_prep_frente_targets for all using (true) w
             });
             const [shiftHistory, setShiftHistory] = useState([]);
 
-            // Fetch Shift Settings when plant changes
+            // Fetch Shift Settings when plant or auth session changes
             useEffect(() => {
+                if (!authResolved || !session) return;
                 const fetchShiftSettings = async () => {
                     // Try to load from Supabase first
                     const { data, error } = await supabaseClient
@@ -31688,9 +31748,10 @@ create policy "Public Access" on soil_prep_frente_targets for all using (true) w
                 };
                 
                 fetchShiftSettings();
-            }, [plantId]);
+            }, [authResolved, session, plantId]);
 
             useEffect(() => {
+                if (!authResolved || !session) return;
                 const fetchShiftHistory = async () => {
                     try {
                         const { data, error } = await supabaseClient
@@ -31714,7 +31775,7 @@ create policy "Public Access" on soil_prep_frente_targets for all using (true) w
                     }
                 };
                 fetchShiftHistory();
-            }, [plantId]);
+            }, [authResolved, session, plantId]);
             
             // Access Control: Determine which plants are visible to the current user
             const availablePlants = useMemo(() => {
@@ -32045,8 +32106,18 @@ create policy "Public Access" on soil_prep_frente_targets for all using (true) w
                         if (error || frentesError) {
                              console.error("Supabase Load Error:", error || frentesError);
 
-                             // Try cache/backup on error even if online
-                             applyLocalFallback('Erro ao carregar do banco. Usando cache local ou backup importado.');
+                             const isPermDenied =
+                                 error?.code === 'PERMISSION_DENIED' ||
+                                 frentesError?.code === 'PERMISSION_DENIED' ||
+                                 String(error?.message || '').toLowerCase().includes('permission denied') ||
+                                 String(frentesError?.message || '').toLowerCase().includes('permission denied');
+                             if (isPermDenied) {
+                                 applyLocalFallback('Permissão negada no Firebase Realtime Database. Libere as regras em /horimetro_db para auth != null.');
+                                 setNotification({ message: 'Permissão negada no Firebase Realtime Database. Verifique as regras de segurança em /horimetro_db.', type: 'error' });
+                             } else {
+                                 // Try cache/backup on error even if online
+                                 applyLocalFallback('Erro ao carregar do banco. Usando cache local ou backup importado.');
+                             }
 
                              const msg1 = String(error?.message || '').toLowerCase();
                              const msg2 = String(frentesError?.message || '').toLowerCase();
@@ -34876,6 +34947,6 @@ create policy "Public Access" on soil_prep_frente_targets for all using (true) w
     
 
 </script>
-<script src="./audit-logger.js?v=20260428-1" data-audit-module="horimetro-principal"></script>
+<script src="./audit-logger.js?v=20261201-1" data-audit-module="horimetro-principal"></script>
 </body>
 </html>

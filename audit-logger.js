@@ -3,9 +3,10 @@
     window.__HORIMETRO_AUDIT_LOGGER__ = true;
 
     const currentScript = document.currentScript;
-    const supabaseUrl = 'https://rrxkmlcxrextfxfrayfp.supabase.co';
-    const supabaseKey = 'sb_publishable_CyAbN__kFsKDcDo0eYSlBg_oSEoKrtd';
+    const firebaseDbUrl = 'https://academia-a7a24-default-rtdb.firebaseio.com';
+    const firebaseDbRoot = 'horimetro_db';
     const auditTable = 'audit_logs';
+    const MAX_QUEUE_SIZE = 300;
     const moduleName = (currentScript && currentScript.dataset.auditModule)
         || (location.pathname.split(/[\\/]/).pop() || 'index.html').replace(/\.html$/i, '')
         || 'sistema';
@@ -13,11 +14,20 @@
     const queue = [];
     let flushTimer = null;
     let isFlushing = false;
+    let consecutiveFailures = 0;
     let lastFieldLog = new Map();
 
     const truncate = (value, max = 8000) => {
         const text = String(value === undefined || value === null ? '' : value);
         return text.length > max ? text.slice(0, max) : text;
+    };
+
+    const getLocalDateStr = () => {
+        const now = new Date();
+        const y = now.getFullYear();
+        const m = String(now.getMonth() + 1).padStart(2, '0');
+        const d = String(now.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
     };
 
     const normalizePlantId = (value) => {
@@ -42,14 +52,17 @@
 
     const getUserEmail = () => {
         try {
-            for (let i = 0; i < localStorage.length; i += 1) {
-                const key = localStorage.key(i);
-                if (!key || !/auth-token|supabase/i.test(key)) continue;
-                const raw = localStorage.getItem(key);
-                if (!raw) continue;
-                const parsed = JSON.parse(raw);
-                const email = parsed?.user?.email || parsed?.currentSession?.user?.email || parsed?.session?.user?.email;
+            if (window.HorimetroFirebase && typeof window.HorimetroFirebase.getAuthEmailSync === 'function') {
+                const email = window.HorimetroFirebase.getAuthEmailSync();
                 if (email) return email;
+            }
+        } catch (e) {}
+
+        try {
+            const fbRaw = localStorage.getItem('horimetro_firebase_auth_session');
+            if (fbRaw) {
+                const parsed = JSON.parse(fbRaw);
+                if (parsed?.user?.email) return parsed.user.email;
             }
         } catch (e) {}
 
@@ -152,10 +165,13 @@
     const log = (action, entity = 'sistema', details = {}) => {
         if (!action) return;
         const payloadDetails = buildDetails(action, entity, details);
+        if (queue.length >= MAX_QUEUE_SIZE) {
+            queue.shift();
+        }
         queue.push({
             plant_id: getPlantId(),
             frente_id: guessFrenteId(details),
-            date: new Date().toISOString().slice(0, 10),
+            date: getLocalDateStr(),
             user_email: getUserEmail(),
             action: truncate(String(action).toUpperCase(), 120),
             details: truncate(safeJson(payloadDetails), 8000),
@@ -165,40 +181,78 @@
         if (queue.length >= 10) {
             flush();
         } else if (!flushTimer) {
-            flushTimer = setTimeout(flush, 1200);
+            flushTimer = setTimeout(flush, 1500);
+        }
+    };
+
+    const hasAuthSession = () => {
+        try {
+            if (window.HorimetroFirebase && typeof window.HorimetroFirebase.getAuthTokenSync === 'function') {
+                return !!window.HorimetroFirebase.getAuthTokenSync();
+            }
+            const raw = localStorage.getItem('horimetro_firebase_auth_session');
+            return !!(raw && JSON.parse(raw)?.access_token);
+        } catch (e) {
+            return false;
         }
     };
 
     const flush = async (useKeepalive = false) => {
         if (isFlushing || queue.length === 0) return;
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+        if (!hasAuthSession()) return;
         isFlushing = true;
         clearTimeout(flushTimer);
         flushTimer = null;
         const rows = queue.splice(0, 25);
 
         try {
-            await fetch(`${supabaseUrl}/rest/v1/${auditTable}`, {
-                method: 'POST',
-                headers: {
-                    apikey: supabaseKey,
-                    Authorization: `Bearer ${supabaseKey}`,
-                    'Content-Type': 'application/json',
-                    Prefer: 'return=minimal'
-                },
-                body: JSON.stringify(rows),
-                keepalive: !!useKeepalive
-            });
+            if (window.HorimetroFirebase && typeof window.HorimetroFirebase.pushAuditRows === 'function') {
+                await window.HorimetroFirebase.pushAuditRows(rows, { useKeepalive: !!useKeepalive });
+            } else {
+                const token = (() => {
+                    try {
+                        const raw = localStorage.getItem('horimetro_firebase_auth_session');
+                        return raw ? JSON.parse(raw)?.access_token || null : null;
+                    } catch (e) {
+                        return null;
+                    }
+                })();
+                const patch = {};
+                const baseTs = Date.now() * 1000;
+                rows.forEach((row, idx) => {
+                    const id = baseTs + idx;
+                    patch[`k_${id}`] = { ...row, id };
+                });
+                const url = `${firebaseDbUrl}/${firebaseDbRoot}/${auditTable}.json${token ? `?auth=${encodeURIComponent(token)}` : ''}`;
+                const resp = await fetch(url, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(patch),
+                    keepalive: !!useKeepalive
+                });
+                if (!resp.ok) {
+                    throw new Error(`HTTP ${resp.status}`);
+                }
+            }
+            consecutiveFailures = 0;
         } catch (e) {
-            rows.forEach(row => queue.unshift(row));
+            consecutiveFailures += 1;
+            if (consecutiveFailures <= 3) {
+                for (let i = rows.length - 1; i >= 0; i -= 1) {
+                    queue.unshift(rows[i]);
+                }
+            }
         } finally {
             isFlushing = false;
             if (queue.length > 0 && !flushTimer) {
-                flushTimer = setTimeout(flush, 2500);
+                const backoff = Math.min(30000, 2500 * Math.pow(2, Math.min(consecutiveFailures, 4)));
+                flushTimer = setTimeout(flush, backoff);
             }
         }
     };
 
-    const cleanSupabaseUrl = (url) => {
+    const cleanEndpointUrl = (url) => {
         try {
             const parsed = new URL(url, location.href);
             return `${parsed.origin}${parsed.pathname}`;
@@ -207,13 +261,15 @@
         }
     };
 
-    const extractRestTable = (url) => {
+    const extractFirebaseTable = (url) => {
         try {
             const parsed = new URL(url, location.href);
-            const marker = '/rest/v1/';
+            const marker = `/${firebaseDbRoot}/`;
             const idx = parsed.pathname.indexOf(marker);
             if (idx === -1) return '';
-            return parsed.pathname.slice(idx + marker.length).split('/')[0] || '';
+            const rest = parsed.pathname.slice(idx + marker.length);
+            const firstSeg = rest.split('/')[0] || '';
+            return firstSeg.replace(/\.json$/i, '');
         } catch (e) {
             return '';
         }
@@ -236,52 +292,18 @@
         return { size: body.length };
     };
 
-    const normalizeLegacyEquipmentSelect = (input, method) => {
-        const currentUrl = String(input?.url || input || '');
-        if (method !== 'GET' || !/\/rest\/v1\/equipments_/.test(currentUrl) || !/[?&]select=/.test(currentUrl)) {
-            return { input, url: currentUrl };
-        }
-
-        try {
-            const parsedUrl = new URL(currentUrl, window.location.origin);
-            const selectedColumns = String(parsedUrl.searchParams.get('select') || '').trim().toLowerCase();
-            if (selectedColumns !== 'frota,frente') return { input, url: currentUrl };
-
-            parsedUrl.searchParams.set('select', 'frota');
-            let normalizedUrl = parsedUrl.toString();
-            if (!/^https?:\/\//i.test(currentUrl) && normalizedUrl.startsWith(window.location.origin)) {
-                normalizedUrl = `${parsedUrl.pathname}${parsedUrl.search}${parsedUrl.hash}`;
-            }
-
-            const normalizedInput = typeof Request !== 'undefined' && input instanceof Request
-                ? new Request(normalizedUrl, input)
-                : normalizedUrl;
-
-            return { input: normalizedInput, url: normalizedUrl };
-        } catch (error) {
-            const normalizedUrl = currentUrl.replace(/([?&]select=)frota%2Cfrente/i, '$1frota');
-            return {
-                input: normalizedUrl === currentUrl ? input : normalizedUrl,
-                url: normalizedUrl
-            };
-        }
-    };
-
     const installFetchAudit = () => {
         if (!window.fetch || window.fetch.__horimetroAuditWrapped) return;
         const originalFetch = window.fetch.bind(window);
         const wrappedFetch = async (input, init = {}) => {
             const method = String(init?.method || input?.method || 'GET').toUpperCase();
-            const normalizedRequest = normalizeLegacyEquipmentSelect(input, method);
-            const requestInput = normalizedRequest.input;
-            const url = normalizedRequest.url;
-            const table = extractRestTable(url);
+            const url = String(input?.url || input || '');
+            const table = extractFirebaseTable(url);
             const shouldAudit = table
                 && table !== auditTable
-                && /\/rest\/v1\//.test(url)
                 && ['POST', 'PATCH', 'PUT', 'DELETE'].includes(method);
 
-            const response = await originalFetch(requestInput, init);
+            const response = await originalFetch(input, init);
 
             if (shouldAudit) {
                 log(`DB_${method}`, table, {
@@ -289,7 +311,7 @@
                     method,
                     status: response.status,
                     ok: response.ok,
-                    endpoint: cleanSupabaseUrl(url),
+                    endpoint: cleanEndpointUrl(url),
                     body: summarizeBody(init?.body)
                 });
             }
@@ -308,8 +330,8 @@
                 const result = originalSetItem.apply(this, arguments);
                 const storageName = this === localStorage ? 'localStorage' : 'sessionStorage';
                 const textKey = String(key || '');
-                const sensitive = /auth-token|senha|password|token|apikey|api_key|secret|gemini|deepseek/i.test(textKey);
-                const noisy = /^lastReminderTimestamp$/.test(textKey);
+                const sensitive = /auth-token|firebase_auth_session|senha|password|token|apikey|api_key|secret|gemini|deepseek/i.test(textKey);
+                const noisy = /^lastReminderTimestamp$|^horimetro_(complete_backup|local_snapshot)_last$/i.test(textKey);
                 if (storageName === 'localStorage' && !sensitive && !noisy) {
                     log('LOCAL_SAVE', textKey, {
                         storage: storageName,
@@ -325,7 +347,9 @@
 
     const installDomAudit = () => {
         document.addEventListener('click', (event) => {
-            const target = event.target.closest('button, a, [role="button"], input[type="button"], input[type="submit"]');
+            const target = event.target && typeof event.target.closest === 'function'
+                ? event.target.closest('button, a, [role="button"], input[type="button"], input[type="submit"]')
+                : null;
             if (!target) return;
             log('CLICK', 'interface', {
                 label: elementLabel(target),

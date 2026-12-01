@@ -10,7 +10,7 @@
     <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.5.25/dist/jspdf.plugin.autotable.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="./firebase-db.js?v=20261201-1"></script>
     <script>
         tailwind.config = {
             theme: {
@@ -2412,11 +2412,11 @@
                 this.eventListenersAdded = false;
                 this.storageSuffix = this.plantId ? `_${this.plantId}` : '';
                 this.remoteTable = 'entrega_hora_data';
-                this.supabaseUrl = 'https://rrxkmlcxrextfxfrayfp.supabase.co';
-                this.supabaseKey = 'sb_publishable_CyAbN__kFsKDcDo0eYSlBg_oSEoKrtd';
-                this.supabaseClient = (window.supabase && typeof window.supabase.createClient === 'function')
-                    ? window.supabase.createClient(this.supabaseUrl, this.supabaseKey)
-                    : null;
+                this.supabaseUrl = 'https://academia-a7a24-default-rtdb.firebaseio.com';
+                this.supabaseKey = 'firebase-rtdb-academia-a7a24';
+                this.supabaseClient = (window.HorimetroFirebase && typeof window.HorimetroFirebase.createClient === 'function')
+                    ? window.HorimetroFirebase.createClient()
+                    : ((window.supabase && typeof window.supabase.createClient === 'function') ? window.supabase.createClient(this.supabaseUrl, this.supabaseKey) : null);
                 this.remoteState = {
                     saveTimer: null,
                     pollTimer: null,
@@ -3237,31 +3237,16 @@
             }
 
             async postRemoteSnapshot(payload, options = {}) {
-                const body = JSON.stringify([payload]);
-                if (options.useKeepalive === true && body.length > 60000) {
-                    const error = new Error('Payload grande demais para sincronização keepalive.');
-                    error.status = 'keepalive-size';
-                    throw error;
+                if (window.HorimetroFirebase && typeof window.HorimetroFirebase.upsertSnapshot === 'function') {
+                    await window.HorimetroFirebase.upsertSnapshot(this.remoteTable, this.plantId, payload, {
+                        useKeepalive: options.useKeepalive === true
+                    });
+                    return;
                 }
-
-                const response = await fetch(`${this.supabaseUrl}/rest/v1/${this.remoteTable}?on_conflict=plant_id`, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'apikey': this.supabaseKey,
-                        'Authorization': `Bearer ${this.supabaseKey}`,
-                        'Prefer': 'resolution=merge-duplicates,return=minimal'
-                    },
-                    body,
-                    keepalive: options.useKeepalive === true
-                });
-
-                if (!response.ok) {
-                    const text = await response.text().catch(() => '');
-                    const error = new Error(`${response.status} ${response.statusText}${text ? ` - ${text}` : ''}`);
-                    error.status = response.status;
-                    throw error;
-                }
+                const { error } = await this.supabaseClient
+                    .from(this.remoteTable)
+                    .upsert(payload, { onConflict: 'plant_id' });
+                if (error) throw error;
             }
 
             async pushRemoteSnapshot(options = {}) {
@@ -7248,6 +7233,6 @@
             }
         });
     </script>
-    <script src="./audit-logger.js?v=20260428-1" data-audit-module="entrega-hora"></script>
+    <script src="./audit-logger.js?v=20261201-1" data-audit-module="entrega-hora"></script>
 </body>
 </html>

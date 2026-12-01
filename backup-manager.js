@@ -1,12 +1,11 @@
 (function (window) {
     'use strict';
 
-    const SUPABASE_URL = 'https://rrxkmlcxrextfxfrayfp.supabase.co';
-    const SUPABASE_KEY = 'sb_publishable_CyAbN__kFsKDcDo0eYSlBg_oSEoKrtd';
+    const FIREBASE_DB_URL = 'https://academia-a7a24-default-rtdb.firebaseio.com';
+    const DB_ROOT = 'horimetro_db';
     const BACKUP_STORAGE_KEY = 'horimetro_complete_backup_last';
     const LOCAL_SNAPSHOT_KEY = 'horimetro_local_snapshot_last';
-    const VERSION = 1;
-    const PAGE_SIZE = 1000;
+    const VERSION = 2;
 
     const TABLES = [
         { name: 'profiles', conflict: 'id' },
@@ -25,26 +24,27 @@
         { name: 'equipments_vale_verdao' },
         { name: 'equipments_floresta' },
         { name: 'rain_logs' },
+        { name: 'zeus_farms', conflict: 'plant_id,code' },
         { name: 'planting_daily_logs' },
         { name: 'availability_logs' },
         { name: 'farms' },
         { name: 'frente_targets' },
+        { name: 'soil_prep_farms' },
+        { name: 'soil_prep_daily_entries' },
+        { name: 'soil_prep_daily_logs' },
+        { name: 'soil_prep_frente_targets' },
+        { name: 'industry_stops' },
         { name: 'harvest_schedule' },
         { name: 'harvest_frentes' },
         { name: 'harvest_goals' },
         { name: 'harvest_daily_entries' },
+        { name: 'harvest_transport_goals', conflict: 'plant_id,group_name' },
+        { name: 'harvest_transport_daily_entries' },
         { name: 'potencial_data', conflict: 'plant_id' },
         { name: 'cota_data', conflict: 'plant_id' },
         { name: 'entrega_hora_data', conflict: 'plant_id' },
         { name: 'meta_data', conflict: 'plant_id' }
     ];
-
-    const backupHeaders = {
-        apikey: SUPABASE_KEY,
-        Authorization: `Bearer ${SUPABASE_KEY}`,
-        Accept: 'application/json',
-        'Content-Type': 'application/json'
-    };
 
     function safeJsonParse(value, fallback = null) {
         if (value === null || typeof value === 'undefined') return fallback;
@@ -61,7 +61,9 @@
         if (normalized === BACKUP_STORAGE_KEY.toLowerCase()) return true;
         if (normalized === LOCAL_SNAPSHOT_KEY.toLowerCase()) return true;
         if (normalized.includes('auth-token')) return true;
+        if (normalized.includes('firebase_auth_session')) return true;
         if (normalized.includes('supabase') && normalized.includes('auth')) return true;
+        if (/gemini_key|deepseek_key|apikey|api_key|secret/.test(normalized)) return true;
         return false;
     }
 
@@ -124,39 +126,29 @@
         }, 100);
     }
 
-    function getTableUrl(tableName, params = {}) {
-        const query = new URLSearchParams(params);
-        return `${SUPABASE_URL}/rest/v1/${tableName}?${query.toString()}`;
+    function getAuthToken() {
+        if (window.HorimetroFirebase && typeof window.HorimetroFirebase.getAuthTokenSync === 'function') {
+            return window.HorimetroFirebase.getAuthTokenSync();
+        }
+        return null;
     }
 
     async function fetchTableRows(tableName) {
-        const rows = [];
-        let offset = 0;
-
-        while (true) {
-            const response = await fetch(getTableUrl(tableName, {
-                select: '*',
-                limit: String(PAGE_SIZE),
-                offset: String(offset)
-            }), {
-                method: 'GET',
-                headers: backupHeaders
-            });
-
-            if (!response.ok) {
-                const text = await response.text().catch(() => '');
-                throw new Error(`${response.status} ${response.statusText}${text ? ` - ${text}` : ''}`);
-            }
-
-            const page = await response.json();
-            const pageRows = Array.isArray(page) ? page : [];
-            rows.push(...pageRows);
-
-            if (pageRows.length < PAGE_SIZE) break;
-            offset += PAGE_SIZE;
+        if (window.HorimetroFirebase && typeof window.HorimetroFirebase.getTableRows === 'function') {
+            return await window.HorimetroFirebase.getTableRows(tableName);
         }
 
-        return rows;
+        const token = getAuthToken();
+        const url = `${FIREBASE_DB_URL}/${DB_ROOT}/${tableName}.json${token ? `?auth=${encodeURIComponent(token)}` : ''}`;
+        const response = await fetch(url, { method: 'GET' });
+        if (!response.ok) {
+            const text = await response.text().catch(() => '');
+            throw new Error(`${response.status} ${response.statusText}${text ? ` - ${text}` : ''}`);
+        }
+        const raw = await response.json();
+        if (!raw || typeof raw !== 'object') return [];
+        if (Array.isArray(raw)) return raw.filter((item) => item && typeof item === 'object');
+        return Object.values(raw).filter((item) => item && typeof item === 'object');
     }
 
     async function exportBackup(options = {}) {
@@ -183,25 +175,26 @@
             }
         }
 
+        const localData = collectLocalStorage();
         const backup = {
             version: VERSION,
             app: 'horimetro',
+            backend: 'firebase-rtdb',
             createdAt: new Date().toISOString(),
             sourceUrl: window.location.href,
-            supabaseUrl: SUPABASE_URL,
+            firebaseDatabaseUrl: FIREBASE_DB_URL,
             tables,
-            localStorage: collectLocalStorage(),
+            localStorage: localData,
             summary: {
                 tablesTotal: TABLES.length,
                 tablesOk: TABLES.length - errors.length,
                 tablesWithError: errors.length,
                 rowsTotal: Object.values(tables).reduce((sum, table) => sum + (table.count || 0), 0),
-                localStorageKeys: Object.keys((tables && {}) || {}).length
+                localStorageKeys: Object.keys(localData.items || {}).length
             },
             errors
         };
 
-        backup.summary.localStorageKeys = Object.keys(backup.localStorage.items || {}).length;
         storeBackup(backup);
 
         if (options.download !== false) {
@@ -240,17 +233,9 @@
     function isRemoteUnavailableError(error) {
         const status = Number(error && error.status) || 0;
         const message = String(error && error.message ? error.message : error).toLowerCase();
-        return status === 401
-            || status === 402
-            || status === 403
-            || status === 429
-            || status >= 500
+        return status >= 500
             || message.includes('failed to fetch')
-            || message.includes('network')
-            || message.includes('payment required')
-            || message.includes('jwt')
-            || message.includes('auth')
-            || message.includes('fetch');
+            || message.includes('network');
     }
 
     function restoreLocalStorage(backup) {
@@ -272,42 +257,35 @@
         return restored;
     }
 
-    function chunkRows(rows, size = 200) {
-        const chunks = [];
-        for (let i = 0; i < rows.length; i += size) {
-            chunks.push(rows.slice(i, i + size));
-        }
-        return chunks;
-    }
-
     async function upsertTableRows(table, rows) {
         if (!Array.isArray(rows) || rows.length === 0) return { imported: 0, skipped: true };
 
-        let imported = 0;
-        for (const chunk of chunkRows(rows)) {
-            const params = {};
-            if (table.conflict) params.on_conflict = table.conflict;
-            const response = await fetch(getTableUrl(table.name, params), {
-                method: 'POST',
-                headers: {
-                    ...backupHeaders,
-                    Prefer: 'resolution=merge-duplicates,return=minimal'
-                },
-                body: JSON.stringify(chunk)
-            });
-
-            if (!response.ok) {
-                const text = await response.text().catch(() => '');
-                const error = new Error(`${response.status} ${response.statusText}${text ? ` - ${text}` : ''}`);
-                error.status = response.status;
-                error.table = table.name;
-                throw error;
-            }
-
-            imported += chunk.length;
+        if (window.HorimetroFirebase && typeof window.HorimetroFirebase.upsertTableRows === 'function') {
+            return await window.HorimetroFirebase.upsertTableRows(table.name, rows, table.conflict);
         }
 
-        return { imported };
+        const token = getAuthToken();
+        const url = `${FIREBASE_DB_URL}/${DB_ROOT}/${table.name}.json${token ? `?auth=${encodeURIComponent(token)}` : ''}`;
+        const patch = {};
+        rows.forEach((row, idx) => {
+            if (!row || typeof row !== 'object') return;
+            const key = row.id ? `k_${String(row.id).replace(/[.$#\[\]\/]/g, '_')}` : `imp_${Date.now()}_${idx}`;
+            patch[key] = row;
+        });
+
+        const response = await fetch(url, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(patch)
+        });
+        if (!response.ok) {
+            const text = await response.text().catch(() => '');
+            const error = new Error(`${response.status} ${response.statusText}${text ? ` - ${text}` : ''}`);
+            error.status = response.status;
+            error.table = table.name;
+            throw error;
+        }
+        return { imported: rows.length };
     }
 
     async function importBackupObject(rawBackup, options = {}) {
@@ -326,7 +304,15 @@
         result.localStorageRestored = restoreLocalStorage(backup);
 
         if (options.restoreRemote !== false && backup.tables && typeof backup.tables === 'object') {
-            for (const table of TABLES) {
+            const tableDefs = [...TABLES];
+            // Also restore any extra tables present in the backup JSON
+            Object.keys(backup.tables).forEach((name) => {
+                if (!tableDefs.some((t) => t.name === name)) {
+                    tableDefs.push({ name });
+                }
+            });
+
+            for (const table of tableDefs) {
                 const tableBackup = backup.tables[table.name];
                 if (!tableBackup || !Array.isArray(tableBackup.rows) || tableBackup.rows.length === 0) {
                     result.tablesImported[table.name] = { imported: 0, skipped: true };
@@ -400,7 +386,7 @@
 
     window.HorimetroBackupManager = {
         version: VERSION,
-        tables: TABLES.map(table => ({ ...table })),
+        tables: TABLES.map((table) => ({ ...table })),
         exportBackup,
         importBackupFile,
         importBackupObject,
