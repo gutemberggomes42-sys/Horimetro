@@ -88,7 +88,11 @@
 
     function storeBackup(backup) {
         try {
-            localStorage.setItem(BACKUP_STORAGE_KEY, JSON.stringify(backup));
+            const serialized = JSON.stringify(backup);
+            if (serialized.length > 2 * 1024 * 1024) {
+                return;
+            }
+            localStorage.setItem(BACKUP_STORAGE_KEY, serialized);
         } catch (error) {
             console.warn('Nao foi possivel guardar backup completo no localStorage:', error);
         }
@@ -288,8 +292,131 @@
         return { imported: rows.length };
     }
 
+    function enrichBackupTablesFromLocalStorage(backup) {
+        const items = backup?.localStorage?.items;
+        if (!items || typeof items !== 'object') return backup;
+        const tables = backup.tables && typeof backup.tables === 'object' ? { ...backup.tables } : {};
+        const ensureTableRows = (name) => {
+            if (!tables[name] || !Array.isArray(tables[name].rows)) {
+                tables[name] = { rows: [], count: 0 };
+            } else {
+                tables[name] = { ...tables[name], rows: [...tables[name].rows] };
+            }
+            return tables[name].rows;
+        };
+
+        const plants = ['cambui', 'panorama', 'vale-verdao', 'floresta'];
+        const plantSuffix = (p) => p.replace(/-/g, '_');
+
+        // 1. Recover frentes_* from cachedTypes_* if table is empty
+        plants.forEach((plant) => {
+            const cachedTypes = safeJsonParse(items[`cachedTypes_${plant}`], null);
+            const tableName = `frentes_${plantSuffix(plant)}`;
+            if (cachedTypes && typeof cachedTypes === 'object') {
+                const rows = ensureTableRows(tableName);
+                const existingNames = new Set(rows.map((r) => String(r?.name || '').trim().toUpperCase()));
+                Object.entries(cachedTypes).forEach(([name, type]) => {
+                    const cleanName = String(name || '').trim();
+                    if (!cleanName || existingNames.has(cleanName.toUpperCase())) return;
+                    rows.push({ name: cleanName, type: type || 'trator' });
+                    existingNames.add(cleanName.toUpperCase());
+                });
+                tables[tableName].count = rows.length;
+            }
+        });
+
+        // 2. Recover daily_reports_* from cachedData_* if missing
+        plants.forEach((plant) => {
+            const cachedData = safeJsonParse(items[`cachedData_${plant}`], null);
+            const tableName = `daily_reports_${plantSuffix(plant)}`;
+            if (cachedData && typeof cachedData === 'object') {
+                const rows = ensureTableRows(tableName);
+                const existingKeys = new Set(rows.map((r) => `${r?.frente_id}|${r?.date}`));
+                Object.entries(cachedData).forEach(([frenteId, datesMap]) => {
+                    if (!datesMap || typeof datesMap !== 'object') return;
+                    Object.entries(datesMap).forEach(([date, reportData]) => {
+                        if (!reportData || typeof reportData !== 'object') return;
+                        const k = `${frenteId}|${date}`;
+                        if (existingKeys.has(k)) return;
+                        rows.push({ frente_id: frenteId, date, report_data: reportData });
+                        existingKeys.add(k);
+                    });
+                });
+                tables[tableName].count = rows.length;
+            }
+        });
+
+        // 3. Recover potencial_data from safraTransportesData_* if missing
+        plants.forEach((plant) => {
+            const pot = safeJsonParse(items[`safraTransportesData_${plant}`], null);
+            if (!pot || typeof pot !== 'object') return;
+            const rows = ensureTableRows('potencial_data');
+            if (!rows.some((r) => r?.plant_id === plant)) {
+                rows.push({
+                    plant_id: plant,
+                    data: pot,
+                    updated_at: pot.lastUpdated || new Date().toISOString()
+                });
+                tables.potencial_data.count = rows.length;
+            }
+        });
+
+        // 4. Merge extra entrega_hora_data dates from ggomes-log-data-v83-date_*
+        plants.forEach((plant) => {
+            const prefix = `ggomes-log-data-v83-date_${plant}-`;
+            const dateKeys = Object.keys(items).filter((k) => k.startsWith(prefix)).sort();
+            if (dateKeys.length === 0) return;
+
+            const rows = ensureTableRows('entrega_hora_data');
+            let row = rows.find((r) => r?.plant_id === plant);
+            const cfg = safeJsonParse(items[`ggomes-log-data-v83-config_${plant}`], {}) || {};
+            if (!row) {
+                row = {
+                    plant_id: plant,
+                    data: {
+                        version: cfg.version || '8.3',
+                        timestamp: cfg.timestamp || new Date().toISOString(),
+                        currentDate: dateKeys[dateKeys.length - 1].slice(prefix.length),
+                        fronts: cfg.fronts || [],
+                        frontConfigs: cfg.data?.frontConfigs || cfg.frontConfigs || {},
+                        dailyGoals: cfg.data?.dailyGoals || cfg.dailyGoals || {},
+                        ui: cfg.ui || {},
+                        reports: cfg.reports || [],
+                        dateEntries: {}
+                    },
+                    updated_at: cfg.timestamp || new Date().toISOString()
+                };
+                rows.push(row);
+            }
+            if (!row.data || typeof row.data !== 'object') row.data = {};
+            if (!row.data.dateEntries || typeof row.data.dateEntries !== 'object') row.data.dateEntries = {};
+            let newestTs = row.updated_at || '';
+            dateKeys.forEach((k) => {
+                const dateStr = k.slice(prefix.length);
+                const parsed = safeJsonParse(items[k], null);
+                if (!parsed || typeof parsed !== 'object') return;
+                const existing = row.data.dateEntries[dateStr];
+                if (!existing || String(parsed.timestamp || '') >= String(existing.timestamp || '')) {
+                    row.data.dateEntries[dateStr] = parsed;
+                }
+                if (parsed.timestamp && parsed.timestamp > newestTs) {
+                    newestTs = parsed.timestamp;
+                }
+            });
+            const allDates = Object.keys(row.data.dateEntries).sort();
+            if (allDates.length > 0) row.data.currentDate = allDates[allDates.length - 1];
+            if (newestTs) {
+                row.updated_at = newestTs;
+                row.data.timestamp = newestTs;
+            }
+            tables.entrega_hora_data.count = rows.length;
+        });
+
+        return { ...backup, tables };
+    }
+
     async function importBackupObject(rawBackup, options = {}) {
-        const backup = normalizeBackup(rawBackup);
+        const backup = enrichBackupTablesFromLocalStorage(normalizeBackup(rawBackup));
         const result = {
             accepted: true,
             localStorageRestored: 0,

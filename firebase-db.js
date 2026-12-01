@@ -963,17 +963,34 @@
         try {
             const existing = await fetchSingleEntry('profiles', key);
             if (existing && existing.row) return existing.row;
+
             const email = String(session.user.email || '').trim().toLowerCase();
             const isDefaultAdmin = ADMIN_EMAILS.has(email);
+
+            // Check if a migrated profile exists with the same email (e.g. from legacy backup)
+            let legacyProfile = null;
+            if (email) {
+                try {
+                    const allProfiles = await fetchTableEntries('profiles');
+                    const matched = allProfiles.find((entry) =>
+                        String(entry?.row?.email || '').trim().toLowerCase() === email
+                    );
+                    if (matched && matched.row) {
+                        legacyProfile = matched.row;
+                    }
+                } catch (e) {}
+            }
+
             const profile = {
+                ...(legacyProfile || {}),
                 id: uid,
-                email: session.user.email || '',
-                first_name: metadata.first_name || session.user.user_metadata?.first_name || '',
-                last_name: metadata.last_name || session.user.user_metadata?.last_name || '',
-                plant_id: metadata.plant_id || session.user.user_metadata?.plant_id || 'cambui',
-                role: isDefaultAdmin ? 'Gerente' : 'Operador',
-                is_admin: isDefaultAdmin,
-                created_at: new Date().toISOString()
+                email: session.user.email || legacyProfile?.email || '',
+                first_name: metadata.first_name || legacyProfile?.first_name || session.user.user_metadata?.first_name || '',
+                last_name: metadata.last_name || legacyProfile?.last_name || session.user.user_metadata?.last_name || '',
+                plant_id: metadata.plant_id || legacyProfile?.plant_id || session.user.user_metadata?.plant_id || 'cambui',
+                role: legacyProfile?.role || (isDefaultAdmin ? 'Gerente' : 'Operador'),
+                is_admin: isDefaultAdmin || legacyProfile?.is_admin === true,
+                created_at: legacyProfile?.created_at || new Date().toISOString()
             };
             await rtdbRequest('PUT', `profiles/${key}`, encodeForRtdb(profile));
             return profile;
