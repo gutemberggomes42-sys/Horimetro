@@ -293,7 +293,18 @@
       try { return String(localStorage.getItem('selectedPlantId') || 'tropical').trim() || 'tropical'; }
       catch (e) { return 'tropical'; }
     })();
-    const storageKey = `cttBpTropical_v2_${plantId}`;
+    const activeYear = (() => {
+      const params = new URLSearchParams(window.location.search);
+      const q = String(params.get('year') || params.get('ano') || '').trim();
+      if (/^20\d{2}$/.test(q)) return q;
+      try {
+        const s = String(localStorage.getItem('selectedSafraYear') || '').trim();
+        if (/^20\d{2}$/.test(s)) return s;
+      } catch (e) {}
+      return '2026';
+    })();
+    const storageKey = activeYear === '2026' ? `cttBpTropical_v2_${plantId}` : `cttBpTropical_v2_${activeYear}_${plantId}`;
+    if (activeYear !== '2026') { document.title = `[${activeYear}] ${document.title}`; }
     const content = document.getElementById('content');
     const tabsEl = document.getElementById('tabs');
     const statusEl = document.getElementById('save-status');

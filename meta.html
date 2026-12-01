@@ -17,7 +17,7 @@
     
     <!-- Chart.js para gráficos -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <script src="./firebase-db.js?v=20261201-1"></script>
+    <script src="./firebase-db.js?v=20261201-2"></script>
     
     <script>
     tailwind.config = {
@@ -2267,7 +2267,8 @@ const MetaPlantContext = (() => {
 
     const plantId = String(params.get('plantId') || storedPlantId || 'cambui').trim() || 'cambui';
     const storageSuffix = plantId ? `_${plantId}` : '';
-    const allowLegacyStorageFallback = plantId === 'cambui';
+    const isBaseYear = window.HorimetroFirebase?.isBaseYear ? window.HorimetroFirebase.isBaseYear() : true;
+    const allowLegacyStorageFallback = isBaseYear && plantId === 'cambui';
     const scopedKeys = new Set([
         'ggomes_liberacoes',
         'ggomes_frentes',
@@ -8146,6 +8147,6 @@ document.addEventListener('DOMContentLoaded', function() {
 // Expor App globalmente para chamadas de eventos
 window.App = App;
 </script>
-<script src="./audit-logger.js?v=20261201-1" data-audit-module="meta"></script>
+<script src="./audit-logger.js?v=20261201-2" data-audit-module="meta"></script>
 </body>
 </html>

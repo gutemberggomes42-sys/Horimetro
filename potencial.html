@@ -3238,7 +3238,7 @@
     </footer>
 
     <script src="https://cdn.jsdelivr.net/npm/chart.js@3.9.1/dist/chart.min.js"></script>
-    <script src="./firebase-db.js?v=20261201-1"></script>
+    <script src="./firebase-db.js?v=20261201-2"></script>
     <script>
         document.addEventListener('DOMContentLoaded', function() {
             // Check if required libraries are available
@@ -3271,7 +3271,8 @@
                     return 'cambui';
                 };
                 const potencialPlantId = resolvePotencialPlantId();
-                const isPotencialCambuiPlant = String(potencialPlantId || '').trim().toLowerCase() === 'cambui';
+                const isPotencialBaseYear = window.HorimetroFirebase?.isBaseYear ? window.HorimetroFirebase.isBaseYear() : true;
+                const isPotencialCambuiPlant = isPotencialBaseYear && String(potencialPlantId || '').trim().toLowerCase() === 'cambui';
                 const POTENCIAL_TABLE = 'potencial_data';
 
                 const Utils = {
@@ -4493,11 +4494,13 @@
                             const legacyDatePrefix = 'ggomes-log-data-v83-';
                             const dateEntries = {};
 
+                            const yearPrefix = window.HorimetroFirebase?.getStorageYearPrefix ? window.HorimetroFirebase.getStorageYearPrefix() : '';
                             const scanPrefix = (prefix) => {
+                                const effectivePrefix = yearPrefix + prefix;
                                 for (let i = 0; i < localStorage.length; i++) {
                                     const key = localStorage.key(i);
-                                    if (!key || !key.startsWith(prefix)) continue;
-                                    const date = key.slice(prefix.length);
+                                    if (!key || !key.startsWith(effectivePrefix)) continue;
+                                    const date = key.slice(effectivePrefix.length);
                                     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
                                     try {
                                         dateEntries[date] = JSON.parse(localStorage.getItem(key));
@@ -10285,6 +10288,6 @@
             }
         });
     </script>
-    <script src="./audit-logger.js?v=20261201-1" data-audit-module="potencial"></script>
+    <script src="./audit-logger.js?v=20261201-2" data-audit-module="potencial"></script>
 </body>
 </html>

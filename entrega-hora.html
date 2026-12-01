@@ -10,7 +10,7 @@
     <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.5.25/dist/jspdf.plugin.autotable.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
-    <script src="./firebase-db.js?v=20261201-1"></script>
+    <script src="./firebase-db.js?v=20261201-2"></script>
     <script>
         tailwind.config = {
             theme: {
@@ -2301,10 +2301,15 @@
                     storedPlantId = String(localStorage.getItem('selectedPlantId') || '').trim();
                 } catch (error) {}
                 this.plantId = queryPlantId || storedPlantId || 'cambui';
-                this.allowLegacyStorageFallback = this.plantId === 'cambui';
+                const ehActiveYear = window.HorimetroFirebase?.getActiveYear ? window.HorimetroFirebase.getActiveYear() : '2026';
+                const ehIsBaseYear = window.HorimetroFirebase?.isBaseYear ? window.HorimetroFirebase.isBaseYear() : true;
+                this.allowLegacyStorageFallback = ehIsBaseYear && this.plantId === 'cambui';
                 const defaultFronts = this.allowLegacyStorageFallback ? ['4001', '4002', '4007', '4009'] : [];
+                const nowLocal = new Date();
+                const todayLocalStr = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
+                const initialEhDate = String(nowLocal.getFullYear()) === ehActiveYear ? todayLocalStr : `${ehActiveYear}-01-01`;
                 this.state = {
-                    currentDate: new Date().toISOString().split('T')[0],
+                    currentDate: initialEhDate,
                     currentPage: 'dashboard',
                     activePeriod: '06-08',
                     fronts: [...defaultFronts],
@@ -3128,11 +3133,13 @@
                 const entries = {};
                 const maxDates = Number.isFinite(Number(options.maxDates)) ? Number(options.maxDates) : 14;
                 const includeDate = options.includeDate || this.state.currentDate;
+                const yearPrefix = window.HorimetroFirebase?.getStorageYearPrefix ? window.HorimetroFirebase.getStorageYearPrefix() : '';
                 const scanPrefix = (prefix) => {
+                    const effectivePrefix = yearPrefix + prefix;
                     for (let i = 0; i < localStorage.length; i++) {
                         const key = localStorage.key(i);
-                        if (!key || !key.startsWith(prefix)) continue;
-                        const date = key.slice(prefix.length);
+                        if (!key || !key.startsWith(effectivePrefix)) continue;
+                        const date = key.slice(effectivePrefix.length);
                         if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
                         const parsed = this.readStoredJson(key);
                         if (parsed) entries[date] = parsed;
@@ -7233,6 +7240,6 @@
             }
         });
     </script>
-    <script src="./audit-logger.js?v=20261201-1" data-audit-module="entrega-hora"></script>
+    <script src="./audit-logger.js?v=20261201-2" data-audit-module="entrega-hora"></script>
 </body>
 </html>

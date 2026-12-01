@@ -179,11 +179,13 @@
             }
         }
 
+        const activeYear = window.HorimetroFirebase?.getActiveYear ? window.HorimetroFirebase.getActiveYear() : '2026';
         const localData = collectLocalStorage();
         const backup = {
             version: VERSION,
             app: 'horimetro',
             backend: 'firebase-rtdb',
+            year: activeYear,
             createdAt: new Date().toISOString(),
             sourceUrl: window.location.href,
             firebaseDatabaseUrl: FIREBASE_DB_URL,
@@ -203,7 +205,7 @@
 
         if (options.download !== false) {
             const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-            downloadJson(backup, `backup-horimetro-completo-${stamp}.json`);
+            downloadJson(backup, `backup-horimetro-${activeYear}-${stamp}.json`);
         }
 
         return backup;

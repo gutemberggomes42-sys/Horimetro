@@ -555,8 +555,8 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
             pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
         }
     </script>
-    <script src="./firebase-db.js?v=20261201-1"></script>
-    <script src="./backup-manager.js?v=20261201-1"></script>
+    <script src="./firebase-db.js?v=20261201-2"></script>
+    <script src="./backup-manager.js?v=20261201-2"></script>
 
 <script type="text/babel" data-presets="env,react">
 
@@ -24285,11 +24285,13 @@ create policy "Public Access" on soil_prep_frente_targets for all using (true) w
                 return 'cambui';
             };
             const safraModulePlantId = getSafraModulePlantId();
-            const potencialUrlWithPlant = `${POTENCIAL_URL}?plantId=${encodeURIComponent(safraModulePlantId)}`;
-            const cotaUrlWithPlant = `${COTA_URL}?plantId=${encodeURIComponent(safraModulePlantId)}`;
-            const entregaHoraUrlWithPlant = `${ENTREGA_HORA_URL}?plantId=${encodeURIComponent(safraModulePlantId)}`;
-            const metaUrlWithPlant = `${META_URL}?plantId=${encodeURIComponent(safraModulePlantId)}`;
-            const tropicalUrlWithPlant = `${TROPICAL_URL}?plantId=${encodeURIComponent(safraModulePlantId)}`;
+            const safraActiveYear = window.HorimetroFirebase?.getActiveYear?.() || '2026';
+            const safraYearQuery = `&year=${encodeURIComponent(safraActiveYear)}`;
+            const potencialUrlWithPlant = `${POTENCIAL_URL}?plantId=${encodeURIComponent(safraModulePlantId)}${safraYearQuery}`;
+            const cotaUrlWithPlant = `${COTA_URL}?plantId=${encodeURIComponent(safraModulePlantId)}${safraYearQuery}`;
+            const entregaHoraUrlWithPlant = `${ENTREGA_HORA_URL}?plantId=${encodeURIComponent(safraModulePlantId)}${safraYearQuery}`;
+            const metaUrlWithPlant = `${META_URL}?plantId=${encodeURIComponent(safraModulePlantId)}${safraYearQuery}`;
+            const tropicalUrlWithPlant = `${TROPICAL_URL}?plantId=${encodeURIComponent(safraModulePlantId)}${safraYearQuery}`;
             const openSafraModulePage = (event, url) => {
                 if (event && typeof event.preventDefault === 'function') event.preventDefault();
                 window.location.href = url;
@@ -31429,7 +31431,8 @@ create policy "Public Access" on soil_prep_frente_targets for all using (true) w
             );
         };
 
-        const App = () => {
+        const App = ({ safraYear, availableYears, onSelectYear, onYearsSynced } = {}) => {
+            const activeSafraYear = safraYear || window.HorimetroFirebase?.getActiveYear?.() || '2026';
             const [session, setSession] = useState(null);
             const [userProfile, setUserProfile] = useState(null);
             const [authResolved, setAuthResolved] = useState(false);
@@ -31710,6 +31713,15 @@ create policy "Public Access" on soil_prep_frente_targets for all using (true) w
             // Fetch Shift Settings when plant or auth session changes
             useEffect(() => {
                 if (!authResolved || !session) return;
+                if (window.HorimetroFirebase?.syncAvailableYearsFromRemote) {
+                    window.HorimetroFirebase.syncAvailableYearsFromRemote().then((years) => {
+                        if (typeof onYearsSynced === 'function' && Array.isArray(years)) onYearsSynced(years);
+                    }).catch(() => {});
+                }
+            }, [authResolved, session]);
+
+            useEffect(() => {
+                if (!authResolved || !session) return;
                 const fetchShiftSettings = async () => {
                     // Try to load from Supabase first
                     const { data, error } = await supabaseClient
@@ -31940,7 +31952,13 @@ create policy "Public Access" on soil_prep_frente_targets for all using (true) w
                 syncOfflineData();
             }, [isOnline, pendingSyncs, plantId, isSyncing]);
 
-            const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().split('T')[0]);
+            const [selectedDate, setSelectedDate] = useState(() => {
+                const now = new Date();
+                const localY = String(now.getFullYear());
+                const localM = String(now.getMonth() + 1).padStart(2, '0');
+                const localD = String(now.getDate()).padStart(2, '0');
+                return localY === activeSafraYear ? `${localY}-${localM}-${localD}` : `${activeSafraYear}-01-01`;
+            });
             
             // State: Map of frenteId -> { [date]: ReportData }
             const [allData, setAllData] = useState({});
@@ -34451,6 +34469,39 @@ create policy "Public Access" on soil_prep_frente_targets for all using (true) w
                                     </div>
                                     <span className="text-xs text-white font-normal block text-center md:text-left">Sistema de Gestão</span>
                                 </div>
+
+                                <div className="flex flex-col items-center">
+                                    <select
+                                        value={activeSafraYear}
+                                        onChange={(e) => {
+                                            const val = e.target.value;
+                                            if (val === '__NEW_YEAR__') {
+                                                const nums = (availableYears || ['2026', '2027']).map((y) => parseInt(y, 10)).filter((n) => Number.isFinite(n));
+                                                const nextDefault = String(Math.max(...nums, 2027) + 1);
+                                                const typed = prompt('Digite o novo ano com 4 dígitos (ex.: 2028):', nextDefault);
+                                                if (!typed) return;
+                                                const clean = String(typed).trim();
+                                                if (!/^20\d{2}$/.test(clean)) {
+                                                    alert('Ano inválido. Informe 4 dígitos, por exemplo: 2028.');
+                                                    return;
+                                                }
+                                                if (typeof onSelectYear === 'function') onSelectYear(clean, true);
+                                                return;
+                                            }
+                                            if (typeof onSelectYear === 'function') onSelectYear(val, false);
+                                        }}
+                                        className={`text-sm font-black px-3 py-1.5 rounded-lg border cursor-pointer focus:outline-none ${activeSafraYear === '2026' ? 'bg-gray-700 text-orange-300 border-gray-600 hover:bg-gray-600' : 'bg-emerald-600 text-white border-emerald-400 hover:bg-emerald-500 shadow-sm'}`}
+                                        title="Selecionar Ano / Safra"
+                                    >
+                                        {(availableYears || ['2026', '2027']).map(y => (
+                                            <option key={y} value={y} className="text-black bg-white">Ano {y}</option>
+                                        ))}
+                                        <option value="__NEW_YEAR__" className="text-black bg-white">+ Novo Ano...</option>
+                                    </select>
+                                    <span className={`text-[10px] mt-0.5 ${activeSafraYear === '2026' ? 'text-gray-300' : 'text-emerald-300 font-bold'}`}>
+                                        {activeSafraYear === '2026' ? 'Base 2026' : `Nova base ${activeSafraYear}`}
+                                    </span>
+                                </div>
                                 
                                 {!isAppMode && (
                                     <>
@@ -34636,6 +34687,23 @@ create policy "Public Access" on soil_prep_frente_targets for all using (true) w
                             </div>
                         </div>
                     </div>
+
+                    {activeSafraYear !== '2026' && (
+                        <div className="bg-emerald-700 text-white text-xs sm:text-sm py-2 px-4 shadow-inner">
+                            <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-bold">
+                                    Ano {activeSafraYear} ativo — fazendas, frentes, lançamentos e Safra deste ano são totalmente separados de 2026.
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => typeof onSelectYear === 'function' && onSelectYear('2026', false)}
+                                    className="px-2.5 py-1 rounded bg-white/15 hover:bg-white/25 font-bold text-xs whitespace-nowrap"
+                                >
+                                    Voltar para 2026
+                                </button>
+                            </div>
+                        </div>
+                    )}
 
                     <div className="max-w-7xl mx-auto p-4">
                         {/* Horimetro Sub-Navigation */}
@@ -34933,11 +35001,52 @@ create policy "Public Access" on soil_prep_frente_targets for all using (true) w
             );
         };
 
+        const AppRoot = () => {
+            const [safraYear, setSafraYear] = useState(() => window.HorimetroFirebase?.getActiveYear?.() || '2026');
+            const [availableYears, setAvailableYears] = useState(() => window.HorimetroFirebase?.getAvailableYears?.() || ['2026', '2027']);
+
+            const handleSelectYear = async (nextYear, isNew = false) => {
+                const target = String(nextYear || '').trim();
+                if (!/^20\d{2}$/.test(target)) return;
+                if (isNew && window.HorimetroFirebase?.addAvailableYear) {
+                    try {
+                        const updated = await window.HorimetroFirebase.addAvailableYear(target);
+                        setAvailableYears(updated);
+                    } catch (e) {
+                        alert(e?.message || 'Não foi possível criar o novo ano.');
+                        return;
+                    }
+                }
+                if (window.HorimetroFirebase?.setActiveYear) {
+                    window.HorimetroFirebase.setActiveYear(target);
+                    setAvailableYears(window.HorimetroFirebase.getAvailableYears());
+                }
+                try {
+                    const url = new URL(window.location.href);
+                    url.searchParams.set('year', target);
+                    window.history.replaceState({}, '', url.toString());
+                } catch (e) {}
+                setSafraYear(target);
+            };
+
+            return (
+                <App
+                    key={`app-year-${safraYear}`}
+                    safraYear={safraYear}
+                    availableYears={availableYears}
+                    onSelectYear={handleSelectYear}
+                    onYearsSynced={(years) => {
+                        if (Array.isArray(years) && years.length > 0) setAvailableYears(years);
+                    }}
+                />
+            );
+        };
+
         try {
             const root = ReactDOM.createRoot(document.getElementById('root'));
             root.render(
                 <ErrorBoundary>
-                    <App />
+                    <AppRoot />
                 </ErrorBoundary>
             );
         } catch (err) {
@@ -34947,6 +35056,6 @@ create policy "Public Access" on soil_prep_frente_targets for all using (true) w
     
 
 </script>
-<script src="./audit-logger.js?v=20261201-1" data-audit-module="horimetro-principal"></script>
+<script src="./audit-logger.js?v=20261201-2" data-audit-module="horimetro-principal"></script>
 </body>
 </html>

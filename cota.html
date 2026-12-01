@@ -2248,7 +2248,7 @@
     <script src="https://cdn.jsdelivr.net/npm/driver.js@1.0.1/dist/driver.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns"></script>
-    <script src="./firebase-db.js?v=20261201-1"></script>
+    <script src="./firebase-db.js?v=20261201-2"></script>
 
     <script>
         // ===== Constantes e Variáveis Globais =====
@@ -2278,8 +2278,9 @@
         const LOCAL_STORAGE_SYNC_KEY = `cotaFrenteSync_${cotaPlantId}`;
         const COTA_REMOTE_SYNC_INTERVAL_MS = 10000;
         
-        const COTA_DEFAULT_FRENTES = cotaPlantId === 'cambui' ? ['f4001', 'f4002', 'f4007', 'f4009'] : [];
-        const COTA_DEFAULT_TIPOS_FRENTES = cotaPlantId === 'cambui' ? {
+        const cotaIsBaseYear = window.HorimetroFirebase?.isBaseYear ? window.HorimetroFirebase.isBaseYear() : true;
+        const COTA_DEFAULT_FRENTES = (cotaPlantId === 'cambui' && cotaIsBaseYear) ? ['f4001', 'f4002', 'f4007', 'f4009'] : [];
+        const COTA_DEFAULT_TIPOS_FRENTES = (cotaPlantId === 'cambui' && cotaIsBaseYear) ? {
             'f4001': 'propria',
             'f4002': 'propria',
             'f4007': 'terceira',
@@ -2871,7 +2872,7 @@
                     .maybeSingle();
                 if (error) return false;
                 if (!data || !data.data) {
-                    if (cotaPlantId !== 'cambui') cotaClearLocalPlantData();
+                    if (cotaPlantId !== 'cambui' || !cotaIsBaseYear) cotaClearLocalPlantData();
                     return false;
                 }
                 if (data && data.data) {
@@ -7613,6 +7614,6 @@
             cotaPushBackupToDb({ useKeepalive: true });
         });
 </script>
-<script src="./audit-logger.js?v=20261201-1" data-audit-module="cota"></script>
+<script src="./audit-logger.js?v=20261201-2" data-audit-module="cota"></script>
 </body>
 </html>

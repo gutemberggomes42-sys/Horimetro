@@ -151,6 +151,7 @@
 
     const buildDetails = (action, entity, details) => ({
         module: moduleName,
+        year: window.HorimetroFirebase?.getActiveYear ? window.HorimetroFirebase.getActiveYear() : '2026',
         page: document.title || location.pathname,
         action,
         entity,
@@ -268,8 +269,9 @@
             const idx = parsed.pathname.indexOf(marker);
             if (idx === -1) return '';
             const rest = parsed.pathname.slice(idx + marker.length);
-            const firstSeg = rest.split('/')[0] || '';
-            return firstSeg.replace(/\.json$/i, '');
+            const segs = rest.split('/').filter(Boolean);
+            const tableSeg = (segs[0] === 'anos' && segs.length >= 3) ? segs[2] : (segs[0] || '');
+            return tableSeg.replace(/\.json$/i, '');
         } catch (e) {
             return '';
         }

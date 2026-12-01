@@ -1,7 +1,7 @@
 (function (window) {
     'use strict';
 
-    if (window.HorimetroFirebase && window.HorimetroFirebase.__version === '1.0.0') {
+    if (window.HorimetroFirebase && window.HorimetroFirebase.__version === '1.1.0') {
         return;
     }
 
@@ -18,13 +18,46 @@
 
     const DB_URL = FIREBASE_CONFIG.databaseURL.replace(/\/+$/, '');
     const DB_ROOT = 'horimetro_db';
+    const BASE_YEAR = '2026';
+    const DEFAULT_YEARS = ['2026', '2027'];
     const AUTH_STORAGE_KEY = 'horimetro_firebase_auth_session';
+    const YEAR_STORAGE_KEY = 'selectedSafraYear';
+    const AVAILABLE_YEARS_KEY = 'horimetro_available_years';
     const IDENTITY_TOOLKIT_BASE = 'https://identitytoolkit.googleapis.com/v1';
     const SECURE_TOKEN_BASE = 'https://securetoken.googleapis.com/v1';
     const ADMIN_EMAILS = new Set(['gutemberggg10@gmail.com']);
 
+    // Tables shared across ALL years (logins, permissions, shifts, audit trail, year list)
+    const GLOBAL_TABLES = new Set([
+        'profiles',
+        'shift_config',
+        'audit_logs',
+        'system_years'
+    ]);
+
+    // localStorage keys that remain global across years
+    const GLOBAL_STORAGE_KEYS = new Set([
+        AUTH_STORAGE_KEY,
+        YEAR_STORAGE_KEY,
+        AVAILABLE_YEARS_KEY,
+        'selectedPlantId',
+        'horimetro_gemini_key',
+        'horimetro_deepseek_key',
+        'horimetro_ai_provider',
+        'horimetro_ai_model',
+        'admin_shift_settings',
+        'admin_reminder_interval',
+        'lastReminderTimestamp',
+        'helpDismissed',
+        'userProfile',
+        'horimetro_complete_backup_last',
+        'horimetro_local_snapshot_last',
+        'supabase.gotrue-js.locks.debug'
+    ]);
+
     const TABLE_CONFLICTS = {
         profiles: ['id'],
+        system_years: ['year'],
         potencial_data: ['plant_id'],
         cota_data: ['plant_id'],
         entrega_hora_data: ['plant_id'],
@@ -41,11 +74,173 @@
 
     const SINGLE_KEY_TABLES = {
         profiles: 'id',
+        system_years: 'year',
         potencial_data: 'plant_id',
         cota_data: 'plant_id',
         entrega_hora_data: 'plant_id',
         meta_data: 'plant_id'
     };
+
+    // --- Raw localStorage & Transparent Year Scoping ---
+    const storageProto = (typeof Storage !== 'undefined' && Storage.prototype)
+        ? Storage.prototype
+        : (window.localStorage ? Object.getPrototypeOf(window.localStorage) : null);
+    const rawGetItem = storageProto && storageProto.getItem ? storageProto.getItem : (k) => window.localStorage.getItem(k);
+    const rawSetItem = storageProto && storageProto.setItem ? storageProto.setItem : (k, v) => window.localStorage.setItem(k, v);
+    const rawRemoveItem = storageProto && storageProto.removeItem ? storageProto.removeItem : (k) => window.localStorage.removeItem(k);
+
+    const rawLocalStorage = {
+        getItem(key) {
+            try { return rawGetItem.call(window.localStorage, key); } catch (e) { return null; }
+        },
+        setItem(key, value) {
+            try { rawSetItem.call(window.localStorage, key, String(value)); } catch (e) {}
+        },
+        removeItem(key) {
+            try { rawRemoveItem.call(window.localStorage, key); } catch (e) {}
+        }
+    };
+
+    function normalizeYear(value) {
+        const clean = String(value || '').trim();
+        if (/^(20\d{2})$/.test(clean)) return clean;
+        return null;
+    }
+
+    function readAvailableYears() {
+        const set = new Set(DEFAULT_YEARS);
+        try {
+            const raw = rawLocalStorage.getItem(AVAILABLE_YEARS_KEY);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed)) {
+                    parsed.forEach((y) => {
+                        const n = normalizeYear(y);
+                        if (n) set.add(n);
+                    });
+                }
+            }
+        } catch (e) {}
+        return Array.from(set).sort();
+    }
+
+    function saveAvailableYears(years) {
+        const set = new Set(DEFAULT_YEARS);
+        (years || []).forEach((y) => {
+            const n = normalizeYear(y);
+            if (n) set.add(n);
+        });
+        const sorted = Array.from(set).sort();
+        rawLocalStorage.setItem(AVAILABLE_YEARS_KEY, JSON.stringify(sorted));
+        return sorted;
+    }
+
+    function resolveInitialYear() {
+        try {
+            const params = new URLSearchParams(window.location?.search || '');
+            const fromQuery = normalizeYear(params.get('year') || params.get('ano') || params.get('safra'));
+            if (fromQuery) {
+                rawLocalStorage.setItem(YEAR_STORAGE_KEY, fromQuery);
+                saveAvailableYears([...readAvailableYears(), fromQuery]);
+                return fromQuery;
+            }
+        } catch (e) {}
+
+        const fromStorage = normalizeYear(rawLocalStorage.getItem(YEAR_STORAGE_KEY));
+        if (fromStorage) return fromStorage;
+        return BASE_YEAR;
+    }
+
+    let activeYear = resolveInitialYear();
+
+    function getActiveYear() {
+        return activeYear;
+    }
+
+    function isBaseYear() {
+        return activeYear === BASE_YEAR;
+    }
+
+    function getStorageYearPrefix() {
+        return activeYear === BASE_YEAR ? '' : `y${activeYear}__`;
+    }
+
+    function shouldScopeStorageKey(key) {
+        if (activeYear === BASE_YEAR) return false;
+        const k = String(key || '');
+        if (!k) return false;
+        if (GLOBAL_STORAGE_KEYS.has(k)) return false;
+        if (/^y\d{4}__/.test(k)) return false;
+        if (/auth-token|supabase.*auth|firebase_auth/i.test(k)) return false;
+        return true;
+    }
+
+    function mapScopedStorageKey(key) {
+        return shouldScopeStorageKey(key) ? `${getStorageYearPrefix()}${key}` : key;
+    }
+
+    if (storageProto && !storageProto.__horimetroYearScoped) {
+        storageProto.getItem = function (key) {
+            if (this !== window.localStorage) return rawGetItem.call(this, key);
+            return rawGetItem.call(this, mapScopedStorageKey(key));
+        };
+        storageProto.setItem = function (key, value) {
+            if (this !== window.localStorage) return rawSetItem.call(this, key, value);
+            return rawSetItem.call(this, mapScopedStorageKey(key), value);
+        };
+        storageProto.removeItem = function (key) {
+            if (this !== window.localStorage) return rawRemoveItem.call(this, key);
+            return rawRemoveItem.call(this, mapScopedStorageKey(key));
+        };
+        storageProto.__horimetroYearScoped = true;
+    }
+
+    function setActiveYear(year) {
+        const normalized = normalizeYear(year);
+        if (!normalized) return activeYear;
+        activeYear = normalized;
+        rawLocalStorage.setItem(YEAR_STORAGE_KEY, normalized);
+        saveAvailableYears([...readAvailableYears(), normalized]);
+        try {
+            if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+                window.dispatchEvent(new CustomEvent('horimetro-year-changed', { detail: { year: normalized } }));
+            }
+        } catch (e) {}
+        return activeYear;
+    }
+
+    async function syncAvailableYearsFromRemote() {
+        try {
+            const entries = await fetchTableEntries('system_years');
+            const remoteYears = entries.map((e) => normalizeYear(e?.row?.year)).filter(Boolean);
+            return saveAvailableYears([...readAvailableYears(), ...remoteYears]);
+        } catch (e) {
+            return readAvailableYears();
+        }
+    }
+
+    async function addAvailableYear(year) {
+        const normalized = normalizeYear(year);
+        if (!normalized) throw new Error('Ano inválido. Informe um ano com 4 dígitos (ex.: 2027, 2028).');
+        const updated = saveAvailableYears([...readAvailableYears(), normalized]);
+        try {
+            const key = makeStorageKey(normalized);
+            await rtdbRequest('PUT', `system_years/${key}`, encodeForRtdb({
+                year: normalized,
+                created_at: new Date().toISOString()
+            }));
+        } catch (e) {}
+        return updated;
+    }
+
+    function resolveTablePath(table) {
+        const cleanTable = String(table || '').replace(/^\/+|\/+$/g, '');
+        if (!cleanTable) return '';
+        if (GLOBAL_TABLES.has(cleanTable) || activeYear === BASE_YEAR) {
+            return cleanTable;
+        }
+        return `anos/${activeYear}/${cleanTable}`;
+    }
 
     let idSeq = 0;
     function generateNumericId() {
@@ -182,7 +377,7 @@
 
     function readStoredSession() {
         try {
-            const raw = localStorage.getItem(AUTH_STORAGE_KEY);
+            const raw = rawLocalStorage.getItem(AUTH_STORAGE_KEY);
             if (!raw) return null;
             const parsed = JSON.parse(raw);
             if (!parsed || !parsed.user || !parsed.access_token) return null;
@@ -195,9 +390,9 @@
     function writeStoredSession(session) {
         try {
             if (!session) {
-                localStorage.removeItem(AUTH_STORAGE_KEY);
+                rawLocalStorage.removeItem(AUTH_STORAGE_KEY);
             } else {
-                localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
+                rawLocalStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
             }
         } catch (e) {}
     }
@@ -394,12 +589,12 @@
     }
 
     async function fetchTableEntries(table) {
-        const raw = await rtdbRequest('GET', table);
+        const raw = await rtdbRequest('GET', resolveTablePath(table));
         return normalizeTableEntries(raw);
     }
 
     async function fetchSingleEntry(table, key) {
-        const raw = await rtdbRequest('GET', `${table}/${key}`);
+        const raw = await rtdbRequest('GET', `${resolveTablePath(table)}/${key}`);
         if (!raw || typeof raw !== 'object') return null;
         return { key, row: decodeFromRtdb(raw) };
     }
@@ -552,7 +747,7 @@
             this._orders = [];
             this._limit = null;
             this._range = null;
-            this._singleMode = null; // 'single' | 'maybeSingle'
+            this._singleMode = null;
             this._returnSelect = false;
         }
 
@@ -717,6 +912,8 @@
 
         async _execute() {
             try {
+                const tablePath = resolveTablePath(this._table);
+
                 if (this._action === 'select') {
                     const fastKey = this._tryFastKeyLookup();
                     if (fastKey) {
@@ -747,7 +944,7 @@
                         patch[key] = encodeForRtdb(row);
                         return row;
                     });
-                    await rtdbRequest('PATCH', this._table, patch);
+                    await rtdbRequest('PATCH', tablePath, patch);
                     if (this._returnSelect || this._singleMode) {
                         return this._formatResultRows(prepared);
                     }
@@ -797,7 +994,7 @@
                         return row;
                     });
 
-                    await rtdbRequest('PATCH', this._table, patch);
+                    await rtdbRequest('PATCH', tablePath, patch);
                     if (this._returnSelect || this._singleMode) {
                         return this._formatResultRows(prepared);
                     }
@@ -811,7 +1008,7 @@
                         const entry = await fetchSingleEntry(this._table, fastKey);
                         if (!entry) return { data: [], error: null };
                         const merged = { ...entry.row, ...updates };
-                        await rtdbRequest('PUT', `${this._table}/${fastKey}`, encodeForRtdb(merged));
+                        await rtdbRequest('PUT', `${tablePath}/${fastKey}`, encodeForRtdb(merged));
                         return this._returnSelect || this._singleMode
                             ? this._formatResultRows([merged])
                             : { data: [merged], error: null };
@@ -828,7 +1025,7 @@
                         patch[e.key] = encodeForRtdb(merged);
                         return merged;
                     });
-                    await rtdbRequest('PATCH', this._table, patch);
+                    await rtdbRequest('PATCH', tablePath, patch);
                     return this._returnSelect || this._singleMode
                         ? this._formatResultRows(updatedRows)
                         : { data: updatedRows, error: null };
@@ -837,7 +1034,7 @@
                 if (this._action === 'delete') {
                     const fastKey = this._tryFastKeyLookup();
                     if (fastKey) {
-                        await rtdbRequest('DELETE', `${this._table}/${fastKey}`);
+                        await rtdbRequest('DELETE', `${tablePath}/${fastKey}`);
                         return { data: [], error: null };
                     }
                     const entries = await fetchTableEntries(this._table);
@@ -849,7 +1046,7 @@
                     matched.forEach((e) => {
                         patch[e.key] = null;
                     });
-                    await rtdbRequest('PATCH', this._table, patch);
+                    await rtdbRequest('PATCH', tablePath, patch);
                     return { data: matched.map((e) => e.row), error: null };
                 }
 
@@ -967,7 +1164,6 @@
             const email = String(session.user.email || '').trim().toLowerCase();
             const isDefaultAdmin = ADMIN_EMAILS.has(email);
 
-            // Check if a migrated profile exists with the same email (e.g. from legacy backup)
             let legacyProfile = null;
             if (email) {
                 try {
@@ -1121,9 +1317,10 @@
 
     if (typeof window.addEventListener === 'function') {
         window.addEventListener('storage', (event) => {
-            if (event.key !== AUTH_STORAGE_KEY) return;
-            const session = readStoredSession();
-            notifyAuthListeners(session ? 'SIGNED_IN' : 'SIGNED_OUT', session);
+            if (event.key === AUTH_STORAGE_KEY) {
+                const session = readStoredSession();
+                notifyAuthListeners(session ? 'SIGNED_IN' : 'SIGNED_OUT', session);
+            }
         });
     }
 
@@ -1144,7 +1341,7 @@
                 throw err;
             }
         }
-        await rtdbRequest('PUT', `${table}/${key}`, encoded, { useKeepalive: !!options.useKeepalive });
+        await rtdbRequest('PUT', `${resolveTablePath(table)}/${key}`, encoded, { useKeepalive: !!options.useKeepalive });
         return true;
     }
 
@@ -1163,7 +1360,7 @@
             const key = makeStorageKey(item.id);
             patch[key] = encodeForRtdb(item);
         });
-        await rtdbRequest('PATCH', 'audit_logs', patch, { useKeepalive: !!options.useKeepalive });
+        await rtdbRequest('PATCH', resolveTablePath('audit_logs'), patch, { useKeepalive: !!options.useKeepalive });
         return true;
     }
 
@@ -1175,6 +1372,7 @@
     async function upsertTableRows(table, rows, onConflict) {
         if (!Array.isArray(rows) || rows.length === 0) return { imported: 0, skipped: true };
         const conflictCols = parseConflictColumns(table, onConflict);
+        const tablePath = resolveTablePath(table);
         const chunkSize = 200;
         let imported = 0;
 
@@ -1188,10 +1386,55 @@
                 if (row.id === undefined || row.id === null) row.id = key;
                 patch[key] = encodeForRtdb(row);
             });
-            await rtdbRequest('PATCH', table, patch);
+            await rtdbRequest('PATCH', tablePath, patch);
             imported += chunk.length;
         }
         return { imported };
+    }
+
+    // Visual badge on standalone sub-pages (potencial, cota, entrega-hora, meta) so operator always sees active year
+    function mountSubpageYearBadge() {
+        try {
+            if (typeof document === 'undefined' || !document.body) return;
+            const pathName = String(window.location?.pathname || '').toLowerCase();
+            if (!pathName || pathName.endsWith('/') || pathName.endsWith('/index.html') || pathName.endsWith('\\index.html')) {
+                return;
+            }
+            if (!document.title.startsWith(`[${activeYear}]`)) {
+                document.title = `[${activeYear}] ${document.title}`;
+            }
+            if (document.getElementById('horimetro-year-badge')) return;
+            const badge = document.createElement('div');
+            badge.id = 'horimetro-year-badge';
+            badge.style.cssText = [
+                'position:fixed',
+                'bottom:12px',
+                'left:12px',
+                'z-index:99999',
+                'display:inline-flex',
+                'align-items:center',
+                'gap:8px',
+                'padding:6px 12px',
+                'border-radius:999px',
+                'font-family:system-ui,-apple-system,sans-serif',
+                'font-size:12px',
+                'font-weight:700',
+                'box-shadow:0 4px 12px rgba(0,0,0,0.22)',
+                activeYear === BASE_YEAR
+                    ? 'background:#1f2937;color:#f9fafb;border:1px solid #374151'
+                    : 'background:#059669;color:#ffffff;border:1px solid #10b981'
+            ].join(';');
+            badge.innerHTML = `<span>Ano ${activeYear}</span><a href="./index.html?year=${encodeURIComponent(activeYear)}" style="color:inherit;text-decoration:underline;opacity:0.9">Voltar</a>`;
+            document.body.appendChild(badge);
+        } catch (e) {}
+    }
+
+    if (typeof document !== 'undefined') {
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', mountSubpageYearBadge, { once: true });
+        } else {
+            mountSubpageYearBadge();
+        }
     }
 
     function createClient() {
@@ -1214,13 +1457,24 @@
     const sharedClient = createClient();
 
     window.HorimetroFirebase = {
-        __version: '1.0.0',
+        __version: '1.1.0',
         config: { ...FIREBASE_CONFIG },
         databaseUrl: DB_URL,
         dbRoot: DB_ROOT,
+        baseYear: BASE_YEAR,
         authStorageKey: AUTH_STORAGE_KEY,
+        globalTables: Array.from(GLOBAL_TABLES),
         createClient,
         client: sharedClient,
+        getActiveYear,
+        setActiveYear,
+        isBaseYear,
+        getStorageYearPrefix,
+        getAvailableYears: readAvailableYears,
+        addAvailableYear,
+        syncAvailableYearsFromRemote,
+        resolveTablePath,
+        rawLocalStorage,
         upsertSnapshot,
         getSnapshot,
         pushAuditRows,
@@ -1233,7 +1487,6 @@
         decodeFromRtdb
     };
 
-    // Provide drop-in window.supabase compatibility pointing to Firebase RTDB + Auth
     window.supabase = {
         createClient: () => sharedClient
     };
