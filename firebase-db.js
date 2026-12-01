@@ -1,7 +1,7 @@
 (function (window) {
     'use strict';
 
-    if (window.HorimetroFirebase && window.HorimetroFirebase.__version === '1.1.0') {
+    if (window.HorimetroFirebase && window.HorimetroFirebase.__version === '1.2.0') {
         return;
     }
 
@@ -588,7 +588,103 @@
         return entries;
     }
 
+    // --- Programação Plantio 2027 (Cambuí - Safra 2027/28: 28 fazendas / 3.003,40 ha) ---
+    const SEED_PLANTIO_2027_CAMBUI = [
+        { id: 2027001, code: '140', name: 'Panorama 1', previsto_ha: 231.15, talhoes: '1 ao 8, 42 ao 49, 51 ao 54, 56, 58. (Corte 5: 190.47 ha) | 36, 37, 38, 39. (Corte 4: 24.29 ha) | 12, 14, 40 (Corte 6: 16.39 ha)', corte: '5, 4, 6', ambiente: 'latossolo vermelho dist (D e C) (LVd2.1, LVd2.4)', data_plantio_soja: '2026-11-01' },
+        { id: 2027002, code: '175', name: 'Novo horizonte', previsto_ha: 230.48, talhoes: '25, 28 ao 36 (Corte 4: 130.06 ha) | 58 ao 64, 130,131,133 (POUSIO) (Corte 4: 100.42 ha)', corte: '4', ambiente: 'latossolo vermelho dist(C) (LVd1.4)', data_plantio_soja: '2026-10-22' },
+        { id: 2027003, code: '1040', name: 'Cab. Quino', previsto_ha: 62.08, talhoes: '26, 28, 30, 32, 33. (Corte 4: 39.86 ha) | 1, 2. (Corte 6: 22.22 ha)', corte: '4, 6', ambiente: 'latossolo vermelho dist (B) LVd1.1) / latossolo vermelho dist(C) (LVd2.1)', data_plantio_soja: '2026-10-14, 2026-11-01' },
+        { id: 2027004, code: '1062', name: 'Indiana', previsto_ha: 335.06, talhoes: '1 ao 6, 8 ao 14,16,17, 18 24 ao 29, 40, 46, 56 ao 59, 72 ao 79. (Corte 5: 311.47 ha) | 7,15,39 (POUSIO) (Corte 5: 23.59 ha)', corte: '5', ambiente: 'latossolo vermelho dist (B e C) (LVdf1.1, LVwf1.1)', data_plantio_soja: '2026-11-01' },
+        { id: 2027005, code: '1098', name: 'Boa Esperança Franco', previsto_ha: 47.5, talhoes: '121 ao 132 (Corte 5: 47.5 ha)', corte: '5', ambiente: '', data_plantio_soja: '2026-10-13' },
+        { id: 2027006, code: '1104', name: 'Primavera', previsto_ha: 200.72, talhoes: '17, 20 ao 23, 27, 28. (Corte 6: 200.72 ha)', corte: '6', ambiente: 'latossolo vermelho dist (C) (LVd2.1)', data_plantio_soja: '2026-10-11' },
+        { id: 2027007, code: '1106', name: 'João Jose', previsto_ha: 33.03, talhoes: '1 ao 8 (33.03 ha)', corte: '', ambiente: 'latossolo vermelho dist e eut.(B) (LVe2.1, LVd1.1)', data_plantio_soja: '2026-10-22' },
+        { id: 2027008, code: '1148', name: 'Bauzinho Jaci', previsto_ha: 36.67, talhoes: '1, 3, 4, 5. (Corte 7: 31.31 ha) | 2, 10 (Corte 9: 5.36 ha)', corte: '7, 9', ambiente: 'latossolo vermelho dist (C) (LVd2.1)', data_plantio_soja: '2026-10-15, 2026-10-16' },
+        { id: 2027009, code: '1171', name: 'Bona Fé', previsto_ha: 34.43, talhoes: '23 ao 30 (Corte 5: 34.43 ha)', corte: '5', ambiente: 'latossolo vermelho dist (B) (LVe2.1)são jose', data_plantio_soja: '2026-10-21' },
+        { id: 2027010, code: '1199', name: 'San Carlos', previsto_ha: 54.04, talhoes: '18 (Corte 4: 8.62 ha) | 10, 11 (Corte 6: 7.51 ha) | 1, 2, 4, 5, 6 (Corte 7: 22.26 ha) | 7, 8, 9. (Corte 8: 15.65 ha)', corte: '4, 6, 7, 8', ambiente: 'latossolo vermelho eutrof e distr.(A,B,C) (LVe1.1, LVd2.1, LVd1.1)', data_plantio_soja: '' },
+        { id: 2027011, code: '1203', name: 'Hilário', previsto_ha: 61.49, talhoes: 'Todos (EXPANÇÃO) (61.49 ha)', corte: '', ambiente: '', data_plantio_soja: '' },
+        { id: 2027012, code: '1217', name: 'Recanto da paz', previsto_ha: 40.97, talhoes: '1 ao 9. (Corte 7: 40.97 ha)', corte: '7', ambiente: 'latossolo vermelho eutrof e distr.(A,B,C) (LVe1.1, LVd2.1, LVd1.1)', data_plantio_soja: '2026-10-25' },
+        { id: 2027013, code: '1218', name: 'Fortaleza Ouroana', previsto_ha: 52.24, talhoes: '1 ao 8, 11, 17 ao 25. (Corte 5: 52.24 ha)', corte: '5', ambiente: 'latossolo vermelho dist.(C) (LVd2.1)', data_plantio_soja: '2026-10-13' },
+        { id: 2027014, code: '1239', name: 'Lasilla', previsto_ha: 13.7, talhoes: '1,2,21 (Corte 5: 13.7 ha)', corte: '5', ambiente: 'latossolo verm-amar.(C) (LVAd3.1)', data_plantio_soja: '' },
+        { id: 2027015, code: '1240', name: 'Maria Leticia', previsto_ha: 188.97, talhoes: '28 ao 36 (Corte 5: 56.73 ha) | 5 ao 8, 11 ao 16, 19 ao 27. (Corte 6: 132.24 ha)', corte: '5, 6', ambiente: 'latossolo vermelho acrif. (A e C) (LVef1.1, LVwf1.1)', data_plantio_soja: '2026-11-01' },
+        { id: 2027016, code: '1253', name: 'São Judas Tadeu', previsto_ha: 68.46, talhoes: '1 ao 9 (Corte 6: 68.46 ha)', corte: '6', ambiente: 'latossolo vermelho eutrof (A) (LVef1.1)corrego da prata', data_plantio_soja: '2026-10-12' },
+        { id: 2027017, code: '1272', name: 'Marly Cab.', previsto_ha: 283.17, talhoes: '4 (Corte 5: 23.76 ha) | SOJA (259.41 ha)', corte: '5', ambiente: 'latossolo vermelho dist (C) (LVdf1.1)', data_plantio_soja: '2026-10-13, 2026-10-30' },
+        { id: 2027018, code: '1288', name: "Olhos D'agua", previsto_ha: 280.62, talhoes: '70 ao 89, 160 ao 169,194 ao 200. (Corte 5: 232.1 ha) | Área de expançao de pasto (Corte 0: 48.52 ha)', corte: '5, 0', ambiente: 'latossolo vermelho dist.(C) (LVd2.1) / latossolo vermelho dist.(C) (LVd2.1) proximo', data_plantio_soja: '2026-10-22' },
+        { id: 2027019, code: '1363', name: 'Bom Retiro', previsto_ha: 112, talhoes: '1 ao 16 (Corte 5: 112 ha)', corte: '5', ambiente: 'latossolo vermelho acrif.(C) (LVwf1.1)', data_plantio_soja: '2026-10-30' },
+        { id: 2027020, code: '1385', name: 'S.TOMAZ ATOLADEIRA', previsto_ha: 32.92, talhoes: '1 ao 4 (POUSIO) (Corte 8°C: 32.92 ha)', corte: '8°C', ambiente: '', data_plantio_soja: '' },
+        { id: 2027021, code: '1400', name: 'São Tomaz Invernada', previsto_ha: 88.3, talhoes: '12,13,18 ao 20, 30, 33 ao 42 (POUSIO) (Corte 4: 88.3 ha)', corte: '4', ambiente: '', data_plantio_soja: '' },
+        { id: 2027022, code: '1446', name: 'Paraiso', previsto_ha: 153.58, talhoes: '1 ao 18. (Corte 6: 153.58 ha)', corte: '6', ambiente: '', data_plantio_soja: '' },
+        { id: 2027023, code: '1563', name: 'Quino 2', previsto_ha: 231.19, talhoes: '24, 25, 27, 29, 31, 34, 39 ao 54. (Corte 4: 177.73 ha) | 5 ao 11 (Corte 6: 53.46 ha)', corte: '4, 6', ambiente: 'latossolo vermelho dist (B) LVd1.1)', data_plantio_soja: '2026-11-01' },
+        { id: 2027024, code: '1564', name: 'Bauzinho Jaci 2', previsto_ha: 34.51, talhoes: '1, 2, 3. (Corte 7: 34.51 ha)', corte: '7', ambiente: 'latossolo vermelho dist (C) (LVd2.1)', data_plantio_soja: '2026-10-17' },
+        { id: 2027025, code: '1565', name: 'São Tomaz São Pedro JRM', previsto_ha: 9.49, talhoes: 'SOJA (9.49 ha)', corte: '', ambiente: 'latossolo vermelho dist.(C) (LVd3.3.1)', data_plantio_soja: '' },
+        { id: 2027026, code: '8158', name: 'São Tomaz São Pedro LM', previsto_ha: 10.3, talhoes: 'SOJA (10.3 ha)', corte: '', ambiente: 'latossolo vermelho dist.(C) (LVd3.3.1)', data_plantio_soja: '' },
+        { id: 2027027, code: '1480', name: 'Sitio Recanto Da Divisa', previsto_ha: 6.15, talhoes: 'EXPANÇÃO (6.15 ha)', corte: '', ambiente: 'latossolo vermelho dist (C) (LVd2.1)', data_plantio_soja: '' },
+        { id: 2027028, code: '', name: 'ALMIRO MIZAEL', previsto_ha: 70.18, talhoes: 'EXPANÇÃO (70.18 ha)', corte: '', ambiente: 'latossolo vermelho dist. (B) (LVdf1.1) da amoreira', data_plantio_soja: '' }
+    ];
+
+    let seed2027Done = false;
+    let seed2027Promise = null;
+
+    async function ensureSeedPlantio2027() {
+        if (activeYear !== '2027' || seed2027Done) return;
+        if (!getAuthTokenSync()) return;
+        if (seed2027Promise) return seed2027Promise;
+
+        seed2027Promise = (async () => {
+            try {
+                const markerPath = 'anos/2027/_seed_meta/plantio_2027_cambui_v1';
+                const marker = await rtdbRequest('GET', markerPath);
+                if (marker && marker.seededAt) {
+                    seed2027Done = true;
+                    return;
+                }
+
+                const existingRaw = await rtdbRequest('GET', 'anos/2027/farms');
+                const existingEntries = normalizeTableEntries(existingRaw);
+                const existingKeys = new Set(
+                    existingEntries.map((e) => `${String(e.row?.plant_id || '')}|${String(e.row?.code || '').trim()}|${String(e.row?.name || '').trim().toUpperCase()}`)
+                );
+
+                const patch = {};
+                let added = 0;
+                SEED_PLANTIO_2027_CAMBUI.forEach((f) => {
+                    const sig = `cambui|${String(f.code || '').trim()}|${String(f.name || '').trim().toUpperCase()}`;
+                    if (existingKeys.has(sig)) return;
+                    const row = {
+                        ...f,
+                        plant_id: 'cambui',
+                        variety: '',
+                        status: 'PLANTANDO',
+                        type: 'plantio',
+                        operation_type: 'planting',
+                        created_at: '2026-11-18T12:00:00.000Z'
+                    };
+                    patch[makeStorageKey(row.id)] = encodeForRtdb(row);
+                    added += 1;
+                });
+
+                if (added > 0) {
+                    await rtdbRequest('PATCH', 'anos/2027/farms', patch);
+                }
+                await rtdbRequest('PUT', markerPath, encodeForRtdb({
+                    seededAt: new Date().toISOString(),
+                    added,
+                    totalFarms: SEED_PLANTIO_2027_CAMBUI.length,
+                    totalHa: 3003.4
+                }));
+                seed2027Done = true;
+            } catch (e) {
+                console.warn('Seed automático de Plantio 2027 aguardando permissão/conexão:', e?.message || e);
+            } finally {
+                seed2027Promise = null;
+            }
+        })();
+
+        return seed2027Promise;
+    }
+
     async function fetchTableEntries(table) {
+        if (table === 'farms' && activeYear === '2027') {
+            await ensureSeedPlantio2027();
+        }
         const raw = await rtdbRequest('GET', resolveTablePath(table));
         return normalizeTableEntries(raw);
     }
@@ -1457,7 +1553,7 @@
     const sharedClient = createClient();
 
     window.HorimetroFirebase = {
-        __version: '1.1.0',
+        __version: '1.2.0',
         config: { ...FIREBASE_CONFIG },
         databaseUrl: DB_URL,
         dbRoot: DB_ROOT,
